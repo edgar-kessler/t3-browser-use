@@ -485,8 +485,9 @@ check(!r.error, 'a one-pixel checkbox is ticked through its label', r.text);
 r = await tool('click', { ref: s10 });
 r = await tool('wait_for', { text: 'Size 10: true', timeout_ms: 2000 });
 check(!r.error, 'a transparent checkbox is ticked', r.text);
-// A hidden page gets no animation frames at all; how many a second depends on the machine.
-r = await tool('evaluate', { script: 'const a = Number(frames.textContent); await new Promise(r => setTimeout(r, 700)); return Number(frames.textContent) - a' });
+// A hidden page gets no animation frames at all; how fast they come depends on the machine
+// (a slow CI runner with software rendering may deliver only ~1–2 fps). Wait up to 3 s for two.
+r = await tool('evaluate', { script: 'const a = Number(frames.textContent); const end = Date.now() + 3000; while (Number(frames.textContent) - a < 2 && Date.now() < end) await new Promise(r => setTimeout(r, 50)); return Number(frames.textContent) - a' });
 check(Number(r.text.match(/\d+/)?.[0] || 0) >= 2, 'animation frames keep running in the background tab', r.text);
 r = await tool('drag', { text_match: 'One', to_text_match: 'Three' });
 r = await tool('wait_for', { text: 'Order: Two,Three,One', timeout_ms: 3000 });
