@@ -422,7 +422,7 @@
       if (hits.length > 1) return { error: `${hits.length} elements match ${quote(a.text_match)}: ${candidates(hits)}. Use a ref.` };
       return { el: hits[0] };
     }
-    return { error: 'Give ref, selector or text_match.' };
+    return { error: 'Give a target: a ref, visible text or a CSS selector.' };
   }
 
   function withTarget(a, fn) {
@@ -511,7 +511,7 @@
       if (el.disabled || el.readOnly) return { ok: false, missing: 'later', error: `${describe(el)} is disabled or read-only.` };
     } else {
       el = deepActive();
-      if (!el || el === document.body) return { ok: false, error: 'No element is focused. Give ref, selector or text_match.' };
+      if (!el || el === document.body) return { ok: false, error: 'No element is focused. Give a target: a ref, visible text or a CSS selector.' };
     }
     if (!isField(el) && !el.isContentEditable) return { ok: false, error: `${describe(el)} is not a text field.` };
     if (el.disabled || el.readOnly) return { ok: false, error: `${describe(el)} is disabled or read-only.` };

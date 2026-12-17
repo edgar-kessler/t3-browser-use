@@ -38,7 +38,7 @@ async function getTab(p, session) {
     const t = await chrome.tabs.get(session.selected).catch(() => null);
     if (t) return t;
   }
-  throw new Error('No tab selected. Use open to start in a background tab of your own, or tabs and select_tab to work in a tab the user has open.');
+  throw new Error('No tab selected. Use open to start in a background tab of your own, or tabs (and its select) to work in a tab the user has open.');
 }
 
 function checkScriptable(tab) {
@@ -333,7 +333,7 @@ const commands = {
     if (hidden) {
       lines.push('', `${hidden} more tab${hidden === 1 ? ' is' : 's are'} on websites the user has not allowed. To work on one, call tabs with site="<host>": that asks the user.`);
     }
-    if (sel === null && (mine.length || shared.length)) lines.push('', '(no tab selected: select_tab or open)');
+    if (sel === null && (mine.length || shared.length)) lines.push('', '(no tab selected: tabs with select, or open)');
     return out(lines.join('\n'));
   },
 
@@ -545,7 +545,7 @@ const commands = {
         }
       }
       if (!shot) {
-        throw new Error('Chrome did not draw this background tab in time. Use snapshot to read the page; if the user wants to look at it, show_tab brings it to the front.');
+        throw new Error('Chrome did not draw this background tab in time. Use snapshot to read the page; if the user wants to look at it, tabs with show brings it to the front.');
       }
       return {
         image: shot.data,
@@ -695,11 +695,11 @@ const commands = {
   async upload_file(p, ctx) {
     const tab = await use(p, ctx, 'full');
     const files = Array.isArray(p.files) ? p.files : [];
-    if (!files.length) throw new Error('upload_file got no files.');
+    if (!files.length) throw new Error('upload got no files.');
     const names = files.map((f) => f.name).join(', ');
     const method = p.method || 'auto';
     if (method === 'drop') {
-      if (!hasTarget(p)) throw new Error('method drop needs the drop zone as ref, selector or text_match.');
+      if (!hasTarget(p)) throw new Error('method drop needs the drop zone as target.');
       const r = await onTarget(tab, ctx, 'dropFiles', { ...p, files });
       return withSnapshot(tab.id, p, `Dropped ${names} onto ${r.desc} [${r.ref}]${r.taken ? '' : ' (the page did not handle the drop: check with snapshot)'}.`, ctx);
     }
@@ -707,7 +707,7 @@ const commands = {
       const r = hasTarget(p) ? await onTarget(tab, ctx, 'pasteFiles', { ...p, files }) : await page(tab.id, 'pasteFiles', { files });
       return withSnapshot(tab.id, p, `Pasted ${names} into ${r.desc} [${r.ref}]${r.taken ? '' : ' (the page did not handle the paste: check with snapshot)'}.`, ctx);
     }
-    if (!(await tryCdp(tab.id))) throw new Error('upload_file needs the debugger; try method drop or paste.');
+    if (!(await tryCdp(tab.id))) throw new Error('upload needs the debugger; try method drop or paste.');
     const paths = files.map((f) => f.path);
     const t = hasTarget(p) ? await onTarget(tab, ctx, 'fileTarget', p) : await page(tab.id, 'fileTarget', p);
     if (t.kind === 'input') {
@@ -774,7 +774,7 @@ const commands = {
     const tab = await getTab(p, ctx.session);
     await allow(tab, ctx, 'full');
     const d = dialogs.get(tab.id);
-    if (!(await tryCdp(tab.id))) throw new Error('handle_dialog needs the debugger.');
+    if (!(await tryCdp(tab.id))) throw new Error('dialog needs the debugger.');
     const accept = p.accept !== false;
     try {
       await cdp(tab.id, 'Page.handleJavaScriptDialog', { accept, ...(p.text !== undefined ? { promptText: String(p.text) } : {}) });

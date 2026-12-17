@@ -185,7 +185,7 @@ export async function guardDialog(tabId, action) {
 export function dialogNote(d) {
   const kind = d.type === 'beforeunload' ? 'leave-page' : d.type;
   const def = d.type === 'prompt' && d.defaultPrompt ? ` (default answer ${JSON.stringify(d.defaultPrompt)})` : '';
-  return `A ${kind} dialog is open: ${JSON.stringify(d.message || '')}${def}. Answer it with handle_dialog (accept true/false, text for a prompt).`;
+  return `A ${kind} dialog is open: ${JSON.stringify(d.message || '')}${def}. Answer it with the step {"dialog": true} (false dismisses it; text for a prompt).`;
 }
 
 /** URL without the values of its query (tokens, e-mail addresses …) and without the fragment. */
