@@ -29,6 +29,12 @@
   "notifyActBody": {
     "message": "$1 wants to click and type on $2. Click the T3 Browser Use icon in the toolbar to decide."
   },
+  "overlayDone": {
+    "message": "Done"
+  },
+  "actThink": {
+    "message": "Thinking"
+  },
   "overlayStop": {
     "message": "Stop"
   },

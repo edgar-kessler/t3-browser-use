@@ -29,6 +29,12 @@
   "notifyActBody": {
     "message": "$1 möchte auf $2 klicken und tippen. Klick zum Entscheiden auf das T3-Browser-Use-Symbol in der Symbolleiste."
   },
+  "overlayDone": {
+    "message": "Fertig"
+  },
+  "actThink": {
+    "message": "Überlegt"
+  },
   "overlayStop": {
     "message": "Stopp"
   },

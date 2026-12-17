@@ -7,9 +7,9 @@
 
 import { readable, requireAccess } from './access.js';
 import { cdp, cleanUrl, consoleLogs, dialogNote, dialogs, guardDialog, networkRequests, sleep, tryCdp, waitEvent } from './cdp.js';
-import { hide, idle, indicate } from './indicator.js';
+import { alive, done, idle, indicate, step, veil } from './indicator.js';
 import { pressKey } from './keys.js';
-import { noteAction, openTab, ownerOf, setSelected, touchSession } from './sessions.js';
+import { getSession, noteAction, openTab, ownerOf, setSelected, touchSession } from './sessions.js';
 import { covers, levelFor, loadSettings, parseSite, siteOf } from './settings.js';
 
 const VERSION = chrome.runtime.getManifest().version;
@@ -430,7 +430,7 @@ const commands = {
     await allow(tab, ctx, 'read');
     tab = await wake(tab);
     // Our own indicator does not belong in the picture.
-    await hide(tab.id, true);
+    await veil(tab.id, true);
     try {
       const m = await page(tab.id, 'metrics');
       const scale = m.dpr > 1 ? 1 / m.dpr : 1; // picture in CSS pixels: smaller, and coordinates match
@@ -485,7 +485,7 @@ const commands = {
         untrusted: true,
       };
     } finally {
-      indicate(tab.id, ctx.session, { action: ctx.action }).catch(() => {});
+      veil(tab.id, false);
     }
   },
 
@@ -754,6 +754,12 @@ const commands = {
 /** Run one command from an agent. */
 export async function run(method, params, timeoutMs) {
   const { _session, ...p } = params || {};
+  // News about the agent's chat, not a command: it is still running, or it is done.
+  if (method === 'session_alive' || method === 'session_done') {
+    const known = typeof _session?.id === 'string' ? await getSession(_session.id) : null;
+    if (known) await (method === 'session_done' ? done(known) : alive(known));
+    return { text: 'ok' };
+  }
   const session = await touchSession(_session);
   const settings = await loadSettings();
   if (settings.paused) throw new Error(PAUSED_ALL);
@@ -761,9 +767,11 @@ export async function run(method, params, timeoutMs) {
   const fn = commands[method];
   if (!fn) throw new Error(`Unknown command ${method} (extension ${VERSION}; update the extension?)`);
   const ctx = { session, timeoutMs, tabId: null, site: null, action: actionText(method) };
+  step(session, 1);
   try {
     return await fn(p, ctx);
   } finally {
+    step(session, -1);
     noteAction(session, method, ctx.site);
     if (ctx.tabId !== null) idle(ctx.tabId);
   }

@@ -30,14 +30,30 @@
     return `${doc}.${n}`;
   }
 
-  function visible(el) {
+  /** Is the element drawn? `opacity`: a fully transparent one does not count. */
+  function rendered(el, opacity) {
     if (!el.isConnected) return false;
     const r = el.getBoundingClientRect();
     if (r.width < 1 && r.height < 1) return false;
-    if (el.checkVisibility) return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+    if (el.checkVisibility) return el.checkVisibility({ checkOpacity: opacity, checkVisibilityCSS: true });
     const s = getComputedStyle(el);
-    return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0';
+    return s.visibility !== 'hidden' && s.display !== 'none' && (!opacity || s.opacity !== '0');
   }
+
+  const STAND_IN = /^(checkbox|radio|file)$/;
+
+  // What stands on screen for an element (`null`: nothing). Pages like to hide a checkbox, a radio
+  // button or a file field (transparent on top of their own drawing, one pixel big, or not drawn
+  // at all) and show its label instead. Such a field is still what the user operates.
+  function face(el) {
+    if (el.tagName !== 'INPUT' || !STAND_IN.test(el.type)) return rendered(el, true) ? el : null;
+    const r = el.getBoundingClientRect();
+    if (rendered(el, false) && r.width >= 8 && r.height >= 8) return el; // there, if perhaps transparent
+    for (const l of el.labels || []) if (rendered(l, true)) return l;
+    return rendered(el, true) ? el : null;
+  }
+
+  const visible = (el) => !!face(el);
 
   const clean = (s, max = 80) => {
     const t = String(s ?? '').replace(/\s+/g, ' ').trim();
@@ -195,11 +211,13 @@
     const before = prev.get(key);
     prev.set(key, lines);
     if (!delta || !before) return { lines, first: delta && !before };
-    const was = new Set(before);
-    const now = new Set(lines);
+    // Scrolling moves elements in and out of view; that is not a change of the page.
+    const bare = (l) => l.replace(/ \(offscreen\)$/, '');
+    const was = new Set(before.map(bare));
+    const now = new Set(lines.map(bare));
     const out = [];
-    for (const l of before) if (!now.has(l)) out.push(`- ${l}`);
-    for (const l of lines) if (!was.has(l)) out.push(`+ ${l}`);
+    for (const l of before) if (!now.has(bare(l))) out.push(`- ${l}`);
+    for (const l of lines) if (!was.has(bare(l))) out.push(`+ ${l}`);
     return { lines: out, changes: true };
   }
 
@@ -208,6 +226,34 @@
     const y = Math.round(se.scrollTop);
     const max = Math.max(0, Math.round(se.scrollHeight - innerHeight));
     return `Page: ${clean(document.title, 120)} — ${location.href}\nScroll: ${y} of ${max}px, viewport ${innerWidth}×${innerHeight}`;
+  }
+
+  const WHOLE = 'interactive||';
+
+  /** One line per interactive element, heading and frame below `root`. */
+  function interactiveLines(root, search) {
+    const lines = [];
+    for (const el of all(root)) {
+      const tag = el.tagName.toLowerCase();
+      const heading = /^h[1-6]$/.test(tag) || el.getAttribute('role') === 'heading';
+      const frame = tag === 'iframe' || tag === 'frame';
+      if (!heading && !frame && !el.matches(INTERACTIVE)) continue;
+      if (!visible(el)) continue;
+      let l;
+      if (heading) {
+        const level = Number(tag[1]) || Number(el.getAttribute('aria-level')) || 2;
+        const t = clean(el.innerText, 120);
+        if (!t) continue;
+        l = `${'#'.repeat(level)} ${t}`;
+      } else if (frame) {
+        l = `${refOf(el)} frame ${quote(clean(el.title || el.name || el.src, 60))} (content not included)`;
+      } else {
+        l = line(el);
+      }
+      if (search && !l.toLowerCase().includes(search)) continue;
+      lines.push(l);
+    }
+    return lines;
   }
 
   function snapshot(a) {
@@ -223,28 +269,11 @@
         .map((l) => l.replace(/\s+/g, ' ').trim())
         .filter((l) => l && (!search || l.toLowerCase().includes(search)));
     } else {
-      lines = [];
-      for (const el of all(root)) {
-        const tag = el.tagName.toLowerCase();
-        const heading = /^h[1-6]$/.test(tag) || el.getAttribute('role') === 'heading';
-        const frame = tag === 'iframe' || tag === 'frame';
-        if (!heading && !frame && !el.matches(INTERACTIVE)) continue;
-        if (!visible(el)) continue;
-        let l;
-        if (heading) {
-          const level = Number(tag[1]) || Number(el.getAttribute('aria-level')) || 2;
-          const t = clean(el.innerText, 120);
-          if (!t) continue;
-          l = `${'#'.repeat(level)} ${t}`;
-        } else if (frame) {
-          l = `${refOf(el)} frame ${quote(clean(el.title || el.name || el.src, 60))} (content not included)`;
-        } else {
-          l = line(el);
-        }
-        if (search && !l.toLowerCase().includes(search)) continue;
-        lines.push(l);
-      }
+      lines = interactiveLines(root, search);
     }
+    // Whatever part of the page was asked for, remember the whole of it as well: the delta
+    // after the next action then shows what that action changed, not the page all over again.
+    if (key !== WHOLE) prev.set(WHOLE, interactiveLines(document.body || document.documentElement, ''));
     const d = diff(key, lines, !!a.delta);
     let body;
     if (d.changes && !d.lines.length) body = 'No changes since the last snapshot of this scope.';
@@ -324,10 +353,14 @@
   // `a.keep`: scroll only as far as needed to see it (dragging: source and target both in view).
   function point(a) {
     return withTarget(a, (el) => {
-      el.scrollIntoView(a.keep ? { block: 'nearest', inline: 'nearest', behavior: 'instant' } : { block: 'center', inline: 'center', behavior: 'instant' });
-      const r = el.getBoundingClientRect();
-      const x = Math.min(Math.max(r.left + r.width / 2, 1), innerWidth - 1);
-      const y = Math.min(Math.max(r.top + r.height / 2, 1), innerHeight - 1);
+      // A hidden checkbox is clicked where the user would: on its label, near the start (a
+      // label's middle may be a link).
+      const on = face(el) || el;
+      on.scrollIntoView(a.keep ? { block: 'nearest', inline: 'nearest', behavior: 'instant' } : { block: 'center', inline: 'center', behavior: 'instant' });
+      const r = on.getBoundingClientRect();
+      const [dx, dy] = on === el ? [r.width / 2, r.height / 2] : [Math.min(r.width / 2, 10), Math.min(r.height / 2, 12)];
+      const x = Math.min(Math.max(r.left + dx, 1), innerWidth - 1);
+      const y = Math.min(Math.max(r.top + dy, 1), innerHeight - 1);
       let covered = null;
       let hit = document.elementFromPoint(x, y);
       while (hit && hit.shadowRoot) {
@@ -335,7 +368,7 @@
         if (!inner || inner === hit) break;
         hit = inner;
       }
-      if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) covered = describe(hit);
+      if (hit && hit !== on && !on.contains(hit) && !hit.contains(on)) covered = describe(hit);
       return { ok: true, x, y, ref: refOf(el), desc: describe(el), covered };
     });
   }
@@ -521,8 +554,9 @@
   // Rectangle in document coordinates (CSS pixels) for a screenshot of one element.
   function rect(a) {
     return withTarget(a, (el) => {
-      el.scrollIntoView({ block: 'center', behavior: 'instant' });
-      const r = el.getBoundingClientRect();
+      const on = face(el) || el;
+      on.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const r = on.getBoundingClientRect();
       return { ok: true, x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height, dpr: devicePixelRatio, desc: describe(el) };
     });
   }

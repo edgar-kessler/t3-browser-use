@@ -2,7 +2,7 @@
 
 use std::io::{BufRead, Write};
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -121,24 +121,50 @@ fn serve() -> ExitCode {
     }
 }
 
-/// Where the name of this session comes from: inside T3 Code every chat is a thread, and its
-/// title is the name the user knows it by.
-struct ThreadTitle {
+/// What T3 Code knows about the chat this process belongs to. Inside T3 Code every chat is a
+/// thread: its title is the name the user knows it by, and its state says whether the agent is
+/// still at work.
+struct Thread {
     cli: String,
     thread: String,
-    /// Milliseconds since `start` of the last lookup (0: never).
+    /// Milliseconds since `start` of the last title lookup (0: never).
     last: AtomicU64,
+    /// Milliseconds since `start` of the last tool call.
+    last_call: AtomicU64,
+    following: AtomicBool,
     start: Instant,
 }
 
-impl ThreadTitle {
-    fn from_env() -> Option<ThreadTitle> {
+struct ThreadInfo {
+    title: Option<String>,
+    running: bool,
+}
+
+/// After this many seconds without a tool call the chat's state is asked for (then every 20 s,
+/// and no longer after ten minutes: an agent that has not touched the browser for that long is
+/// done with it). Each question starts T3 Code's command line once, so there are none while
+/// tools are in use.
+const ASK_AFTER: [u64; 5] = [6, 12, 20, 30, 42];
+
+impl Thread {
+    fn from_env() -> Option<Thread> {
         let thread = std::env::var("T3CODE_THREAD_ID").ok().filter(|s| !s.is_empty())?;
         let cli = std::env::var("T3CODE_CLI_PATH").ok().filter(|s| !s.is_empty())?;
-        Some(ThreadTitle { cli, thread, last: AtomicU64::new(0), start: Instant::now() })
+        Some(Thread {
+            cli,
+            thread,
+            last: AtomicU64::new(0),
+            last_call: AtomicU64::new(0),
+            following: AtomicBool::new(false),
+            start: Instant::now(),
+        })
     }
 
-    fn lookup(&self) -> Option<String> {
+    fn now(&self) -> u64 {
+        self.start.elapsed().as_millis() as u64 + 1
+    }
+
+    fn lookup(&self) -> Option<ThreadInfo> {
         let mut child = Command::new(&self.cli)
             .args(["thread", "show", &self.thread, "--json"])
             .stdin(Stdio::null())
@@ -161,14 +187,18 @@ impl ThreadTitle {
         }
         let out = child.wait_with_output().ok()?;
         let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-        v["thread"]["title"].as_str().map(str::to_string)
+        let t = v.get("thread").filter(|t| t.is_object())?;
+        Some(ThreadInfo {
+            title: t["title"].as_str().map(str::to_string),
+            running: t["status"].as_str() == Some("running") || t["activeRunId"].is_string(),
+        })
     }
 
     /// Look the title up when it was never asked or is older than five minutes. Only chats that
     /// use the browser pay for this. The first lookup is waited for (briefly), so that the tab
     /// group carries the right name from the start.
     fn refresh(self: &Arc<Self>, session: &Arc<mcp::Server<Link>>) {
-        let now = self.start.elapsed().as_millis() as u64 + 1;
+        let now = self.now();
         let last = self.last.load(Ordering::Relaxed);
         if last != 0 && now - last < 300_000 {
             return;
@@ -178,7 +208,7 @@ impl ThreadTitle {
         }
         let (me, server) = (self.clone(), session.clone());
         let worker = std::thread::spawn(move || {
-            if let Some(title) = me.lookup() {
+            if let Some(title) = me.lookup().and_then(|i| i.title) {
                 server.session().set_label(&title);
             }
         });
@@ -188,6 +218,51 @@ impl ThreadTitle {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
+    }
+
+    /// A tool was used: follow the chat from here. While it runs, the extension hears so and the
+    /// page keeps showing that the agent is at work; when it ends, the page shows that it is done.
+    fn follow(self: &Arc<Self>, server: &Arc<mcp::Server<Link>>) {
+        self.last_call.store(self.now(), Ordering::Relaxed);
+        if self.following.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (me, server) = (self.clone(), server.clone());
+        std::thread::spawn(move || {
+            let mut call = 0;
+            let mut asked = 0usize;
+            let mut told_done = false;
+            let mut failures = 0;
+            loop {
+                std::thread::sleep(Duration::from_millis(500));
+                let latest = me.last_call.load(Ordering::Relaxed);
+                if latest != call {
+                    (call, asked, told_done) = (latest, 0, false);
+                }
+                let quiet = me.now().saturating_sub(call) / 1000;
+                if quiet > 10 * 60 || failures >= 3 {
+                    break;
+                }
+                let due = ASK_AFTER.get(asked).copied().unwrap_or_else(|| ASK_AFTER[4] + 20 * (asked as u64 - 4));
+                if told_done || quiet < due {
+                    continue;
+                }
+                asked += 1;
+                match me.lookup() {
+                    Some(info) => {
+                        failures = 0;
+                        if info.running {
+                            server.tell("session_alive");
+                        } else if me.last_call.load(Ordering::Relaxed) == call {
+                            server.tell("session_done");
+                            told_done = true;
+                        }
+                    }
+                    None => failures += 1,
+                }
+            }
+            me.following.store(false, Ordering::Release);
+        });
     }
 }
 
@@ -208,7 +283,7 @@ fn run_mcp() -> ExitCode {
     let Some(cfg) = load() else { return ExitCode::FAILURE };
     let fixed_label = std::env::var("T3_BROWSER_USE_LABEL").is_ok_and(|s| !s.trim().is_empty());
     let server = Arc::new(mcp::Server::with_session(Link::new(cfg), session_from_env()));
-    let title = if fixed_label { None } else { ThreadTitle::from_env().map(Arc::new) };
+    let thread = Thread::from_env().map(Arc::new);
     // Connect right away and keep watch in the background: when the broker process of another
     // agent disappears, this process takes over, so the extension is quickly connected again.
     {
@@ -232,13 +307,16 @@ fn run_mcp() -> ExitCode {
         }
         if mcp::is_tool_call(&line) {
             // Tools run concurrently (otherwise wait_for blocks everything else).
-            let (s, out, title) = (server.clone(), out.clone(), title.clone());
+            let (s, out, thread) = (server.clone(), out.clone(), thread.clone());
             std::thread::spawn(move || {
-                if let Some(t) = &title {
+                if let Some(t) = thread.as_ref().filter(|_| !fixed_label) {
                     t.refresh(&s);
                 }
                 if let Some(reply) = s.handle_line(&line) {
                     write(&out, reply);
+                }
+                if let Some(t) = &thread {
+                    t.follow(&s);
                 }
             });
         } else if let Some(reply) = server.handle_line(&line)

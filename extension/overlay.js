@@ -1,7 +1,9 @@
 // Drawn into pages an agent works in, so that whoever looks at the tab sees what happens:
 // a soft frame, the agent's own pointer (it travels in a slight arc to what it clicks, with the
 // chat's name next to it while it moves), a highlight around the field it types into, and a pill
-// with the chat's name, what it is doing and a Stop button.
+// with the chat's name, what it is doing and a Stop button. It stays for as long as the agent is
+// at work on its task, also between two steps and from page to page; when the agent is done it
+// turns green for a moment and goes.
 //
 // Everything lives in a closed shadow root in the extension's own script world: the page can
 // neither read it nor press the button, and it shows up in no snapshot or screenshot the agent
@@ -15,8 +17,11 @@
   let root = null;
   const el = {};
   let hideTimer = null;
+  let stays = 0;
+  let doneTimer = null;
   let boxTimer = null;
   let sessionId = null;
+  let doneText = 'Done';
   let tagTimer = null;
   let at = null; // where the pointer is heading (or rests)
   let flight = null; // the running move
@@ -26,18 +31,21 @@
     :host { all: initial; }
     .root {
       --blue: oklch(0.571 0.21 264);
+      --green: #10b981;
+      --tone: var(--blue);
       --ease: cubic-bezier(0.22, 1, 0.36, 1);
       position: fixed; inset: 0; pointer-events: none;
       font: 500 12.5px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
       -webkit-font-smoothing: antialiased;
     }
-    .off { display: none; }
+    .done { --tone: var(--green); }
 
     .frame {
-      position: absolute; inset: 0; opacity: 0; transition: opacity 0.3s ease;
-      box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--blue) 70%, transparent), inset 0 0 36px 2px color-mix(in oklch, var(--blue) 26%, transparent);
+      position: absolute; inset: 0; opacity: 0; transition: opacity 0.3s ease, box-shadow 0.35s ease;
+      box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--tone) 70%, transparent), inset 0 0 36px 2px color-mix(in oklch, var(--tone) 26%, transparent);
     }
     .on .frame { opacity: 1; animation: breathe 2.6s ease-in-out infinite; }
+    .on.done .frame { animation: none; box-shadow: inset 0 0 0 2px color-mix(in oklch, var(--tone) 85%, transparent), inset 0 0 48px 4px color-mix(in oklch, var(--tone) 34%, transparent); }
 
     .box {
       position: absolute; left: 0; top: 0; opacity: 0; border-radius: 7px;
@@ -48,6 +56,7 @@
 
     .cursor { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; transition: opacity 0.18s ease; will-change: transform; }
     .on .cursor.placed { opacity: 1; }
+    .on.done .cursor.placed, .done .box.show { opacity: 0; }
     .ptr {
       position: absolute; left: -3.6px; top: -3.6px; width: 28px; height: 28px; transform-origin: 3.6px 3.6px;
       filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.32)) drop-shadow(0 5px 9px rgba(0, 0, 0, 0.18));
@@ -80,10 +89,18 @@
     }
     .on .pill { opacity: 1; transform: translateX(-50%); }
     .busy .pill { pointer-events: none; }
-    .mark { width: 20px; height: 20px; flex: none; border-radius: 6px; background: var(--blue); display: grid; place-items: center; animation: glow 1.8s ease-in-out infinite; }
-    .mark svg { width: 15px; height: 15px; margin: 1px 0 0 1px; }
+    .mark { width: 20px; height: 20px; flex: none; border-radius: 6px; background: var(--tone); display: grid; place-items: center; transition: background 0.35s ease; animation: glow 1.8s ease-in-out infinite; }
+    .mark svg { grid-area: 1 / 1; width: 15px; height: 15px; margin: 1px 0 0 1px; transition: opacity 0.2s ease, transform 0.3s var(--ease); }
+    .mark .tick { width: 12px; height: 12px; margin: 0; opacity: 0; transform: scale(0.5); }
+    .done .mark { animation: none; }
+    .done .mark svg { opacity: 0; }
+    .done .mark .tick { opacity: 1; transform: none; }
+    .done button { display: none; }
+    .done .pill { padding-right: 14px; }
     .label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
-    .action { color: #a3a3a3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 2 auto; }
+    /* Room for the usual two or three words, so that the pill keeps its width from step to step. */
+    .action { color: #a3a3a3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 86px; flex: 0 2 auto; }
+    .done .action { min-width: 0; color: #f5f5f5; }
     .action:empty { display: none; }
     .action::before { content: "·"; margin-right: 8px; color: #525252; }
     button {
@@ -93,7 +110,7 @@
     button:hover { background: rgba(255, 255, 255, 0.2); }
 
     @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.62; } }
-    @keyframes glow { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--blue) 55%, transparent); } 50% { box-shadow: 0 0 0 4px color-mix(in oklch, var(--blue) 0%, transparent); } }
+    @keyframes glow { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--tone) 55%, transparent); } 50% { box-shadow: 0 0 0 4px color-mix(in oklch, var(--tone) 0%, transparent); } }
     @keyframes press { 0% { transform: scale(1); } 35% { transform: scale(0.8); } 70% { transform: scale(1.04); } 100% { transform: scale(1); } }
     @keyframes ring { 0% { transform: var(--at) scale(0.2); opacity: 0.95; } 100% { transform: var(--at) scale(1); opacity: 0; } }
     @keyframes dot { 0% { transform: var(--at) scale(0.3); opacity: 0.9; } 100% { transform: var(--at) scale(1); opacity: 0; } }
@@ -130,6 +147,22 @@
     return s;
   }
 
+  function tick() {
+    const NS = 'http://www.w3.org/2000/svg';
+    const s = document.createElementNS(NS, 'svg');
+    s.setAttribute('viewBox', '0 0 12 12');
+    s.setAttribute('class', 'tick');
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', 'M2.5 6.4 5 8.8 9.6 3.6');
+    p.setAttribute('fill', 'none');
+    p.setAttribute('stroke', '#fff');
+    p.setAttribute('stroke-width', '1.8');
+    p.setAttribute('stroke-linecap', 'round');
+    p.setAttribute('stroke-linejoin', 'round');
+    s.append(p);
+    return s;
+  }
+
   function div(cls, ...children) {
     const d = document.createElement('div');
     d.className = cls;
@@ -138,6 +171,8 @@
   }
 
   function build() {
+    // What an earlier version of the extension left behind (it was updated while the page was open).
+    for (const old of document.querySelectorAll('[data-t3bu-overlay]')) old.remove();
     host = document.createElement('div');
     host.setAttribute('data-t3bu-overlay', '');
     host.setAttribute('aria-hidden', 'true');
@@ -160,18 +195,49 @@
       chrome.runtime.sendMessage({ type: 'overlay-stop', sessionId }).catch(() => {});
       hide();
     });
-    el.pill = div('pill', div('mark', pointer(false)), el.label, el.action, el.stop);
+    el.pill = div('pill', div('mark', pointer(false), tick()), el.label, el.action, el.stop);
     root = div('root', el.frame, el.box, el.cursor, el.pill);
     shadow.append(style, root);
     // The highlight belongs to a place on the page: it goes when the page moves under it.
     addEventListener('scroll', () => el.box.classList.remove('show'), { capture: true, passive: true });
   }
 
-  /** `instant`: gone at once, without fading (a screenshot is about to be taken). */
-  function hide(instant = false) {
+  function hide() {
     clearTimeout(hideTimer);
-    root?.classList.remove('on', 'busy');
-    if (instant) root?.classList.add('off');
+    stays++;
+    clearTimeout(doneTimer);
+    root?.classList.remove('on', 'busy', 'done');
+  }
+
+  /** The agent is done: green for a moment, then gone. */
+  function finish(text) {
+    if (!root?.classList.contains('on') || root.classList.contains('done')) return;
+    clearTimeout(hideTimer);
+    stays++;
+    root.classList.remove('busy');
+    root.classList.add('done');
+    el.action.textContent = text || 'Done';
+    doneTimer = setTimeout(hide, 2800);
+  }
+
+  /**
+   * Stay for `ms` more. News from the agent normally comes long before that; when none came (this
+   * page may have slept through it) the extension is asked whether the agent is still at work.
+   */
+  function stay(ms) {
+    clearTimeout(hideTimer);
+    const mine = ++stays;
+    hideTimer = setTimeout(async () => {
+      let left = 0;
+      try {
+        left = (await chrome.runtime.sendMessage({ type: 'overlay-ttl' }))?.left || 0;
+      } catch {
+        /* the extension is gone (updated, switched off): nothing is at work then */
+      }
+      if (mine !== stays) return; // news came in the meantime
+      if (left > 0) stay(left);
+      else finish(doneText);
+    }, (ms || 45000) + 6000);
   }
 
   const move = (x, y) => `translate3d(${Math.round(x * 10) / 10}px, ${Math.round(y * 10) / 10}px, 0)`;
@@ -208,6 +274,12 @@
     const to = { x: Math.min(Math.max(target.x, 2), innerWidth - 2), y: Math.min(Math.max(target.y, 2), innerHeight - 2) };
     // First appearance: it comes up from the pill.
     const from = at ? where() : { x: innerWidth / 2, y: innerHeight - 56 };
+    if (!at) {
+      el.cursor.style.transition = 'none';
+      el.cursor.style.transform = move(from.x, from.y);
+      void el.cursor.offsetWidth;
+      el.cursor.style.transition = '';
+    }
     const dist = Math.hypot(to.x - from.x, to.y - from.y);
     const ms = calm || dist < 1 ? 0 : Math.round(Math.min(560, Math.max(240, 200 + dist * 0.42)));
 
@@ -256,9 +328,17 @@
     el.tag.textContent = label;
     if (msg.action !== undefined) el.action.textContent = msg.action || '';
     el.stop.textContent = msg.text?.stop || 'Stop';
-    root.classList.remove('off');
+    doneText = msg.text?.done || doneText;
+    clearTimeout(doneTimer);
+    root.classList.remove('done');
     root.classList.add('on');
     root.classList.toggle('busy', !!msg.busy);
+    // On a new page the pointer is where it was on the last one.
+    if (!at && msg.from) {
+      at = { x: msg.from.x, y: msg.from.y };
+      el.cursor.style.transform = move(at.x, at.y);
+      el.cursor.classList.add('placed', 'quiet');
+    }
 
     if (msg.box) {
       const b = msg.box;
@@ -272,18 +352,30 @@
     const ms = msg.cursor ? travel(msg.cursor, msg) : 0;
     if (!msg.hold) el.cursor.classList.remove('held');
 
-    clearTimeout(hideTimer);
-    hideTimer = setTimeout(hide, msg.ttl || 6000);
+    stay(msg.ttl);
     return ms;
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
     if (msg?.t3bu !== 'overlay') return false;
     let travelMs = 0;
-    if (msg.op === 'show') travelMs = show(msg);
-    else if (msg.op === 'idle') root?.classList.remove('busy');
-    else if (msg.op === 'hide') hide(!!msg.instant);
-    reply({ ok: true, travel: travelMs });
+    if (msg.op === 'show') {
+      travelMs = show(msg);
+    } else if (msg.op === 'idle') {
+      // Between two steps: the pill may be clicked again and says that the agent is thinking.
+      root?.classList.remove('busy');
+      if (root && msg.action && !root.classList.contains('done')) el.action.textContent = msg.action;
+    } else if (msg.op === 'alive') {
+      if (root?.classList.contains('on') && !root.classList.contains('done')) stay(msg.ttl);
+    } else if (msg.op === 'done') {
+      finish(msg.text?.done);
+    } else if (msg.op === 'veil') {
+      // Out of the picture for a screenshot, and back as if nothing happened.
+      if (host) host.style.visibility = msg.on ? 'hidden' : '';
+    } else if (msg.op === 'hide') {
+      hide();
+    }
+    reply({ ok: true, travel: travelMs, on: !!root?.classList.contains('on') });
     return false;
   });
 })();

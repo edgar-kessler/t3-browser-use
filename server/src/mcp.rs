@@ -509,6 +509,12 @@ impl<B: Backend> Server<B> {
         &self.session
     }
 
+    /// Tell the extension something about this session that is not a tool call: `session_alive`
+    /// (the chat is still running) or `session_done`. An extension that does not know it says no.
+    pub fn tell(&self, what: &str) {
+        let _ = self.backend.call(what, json!({"_session": self.session.json()}), Duration::from_secs(4));
+    }
+
     /// One line from the client → answer line (`None` for notifications and responses).
     pub fn handle_line(&self, line: &str) -> Option<String> {
         let msg: Value = match serde_json::from_str(line) {

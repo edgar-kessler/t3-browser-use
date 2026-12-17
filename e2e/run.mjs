@@ -89,6 +89,9 @@ const TOOLS = `<!doctype html><html><head><title>Tools</title></head><body>
 <button id="askname" onclick="fout.textContent = 'Hello ' + prompt('What is your name?', 'Guest')">Name</button><p id="fout"></p>
 <button id="load" onclick="fetch('/api/data?token=secret&page=2').then(r=>lout.textContent='loaded '+r.status); fetch('/missing')">Load</button><p id="lout"></p>
 <a id="dl" href="/file.txt" download>Download</a>
+<style>.opt{position:relative;display:inline-block;padding:6px 10px;border:1px solid #ccc}.opt input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0}.tiny input{inset:auto;width:1px;height:1px}</style>
+<div id="sizes"><span class="opt tiny"><input type="checkbox" id="s9" onchange="sout.textContent='Size 9: '+this.checked"><label for="s9">Size 9</label></span>
+<span class="opt"><input type="checkbox" id="s10" onchange="sout.textContent='Size 10: '+this.checked"><label for="s10">Size 10</label></span></div><p id="sout"></p>
 <p id="frames">0</p>
 <script>
 let dragged = null;
@@ -139,8 +142,9 @@ delete baseEnv.T3CODE_THREAD_ID;
 delete baseEnv.T3CODE_CLI_PATH;
 execFileSync(bin, ['token'], { env: baseEnv });
 
-function mcpClient(label, env = baseEnv) {
-  const proc = spawn(bin, ['mcp'], { env: { ...env, T3_BROWSER_USE_LABEL: label }, stdio: ['pipe', 'pipe', 'inherit'] });
+/** `fixed: false`: no label of its own (it takes the name of its T3 Code thread). */
+function mcpClient(label, env = baseEnv, fixed = true) {
+  const proc = spawn(bin, ['mcp'], { env: fixed ? { ...env, T3_BROWSER_USE_LABEL: label } : env, stdio: ['pipe', 'pipe', 'inherit'] });
   const waiting = new Map();
   let nextId = 1;
   createInterface({ input: proc.stdout }).on('line', (l) => {
@@ -215,7 +219,7 @@ setTimeout(() => {
   console.log(`FAIL the run did not finish in time; last check: ${lastCheck}`);
   cleanup();
   process.exit(1);
-}, 240_000).unref();
+}, 300_000).unref();
 for (const ev of ['uncaughtException', 'unhandledRejection']) {
   process.on(ev, (e) => {
     console.log(`FAIL the run broke after "${lastCheck}": ${e?.stack || e}`);
@@ -287,6 +291,42 @@ async function extPage(file) {
 }
 const frontTab = () => sw.evaluate(`chrome.tabs.query({active: true}).then((t) => t.map((x) => x.url).sort().join(' | '))`);
 const groups = () => sw.evaluate(`chrome.tabGroups.query({}).then((g) => g.map((x) => ({title: x.title, collapsed: x.collapsed, color: x.color})))`);
+
+/** Depth-first search in a DOM tree from DevTools (shadow roots included). */
+const find = (node, test) => {
+  if (test(node)) return node;
+  for (const c of [...(node.children || []), ...(node.shadowRoots || [])]) {
+    const hit = find(c, test);
+    if (hit) return hit;
+  }
+  return null;
+};
+const classOf = (node) => {
+  const at = node?.attributes || [];
+  const i = at.indexOf('class');
+  return i >= 0 && i % 2 === 0 ? at[i + 1].split(/\s+/) : [];
+};
+const textOf = (node) => (node?.children || []).map((c) => c.nodeValue || '').join('');
+/** The indicator as somebody looking at the tab has it: `on`, `busy`, `done`, the words in the pill. */
+async function overlay(where, { wake = false } = {}) {
+  const match = typeof where === 'function' ? where : (u) => u.includes(where);
+  const { result } = await send('Target.getTargets');
+  const target = result.targetInfos.find((t) => t.type === 'page' && t.url.startsWith('http') && match(t.url));
+  if (!target) return null;
+  const page = await attach(target.targetId);
+  try {
+    // `wake`: as when somebody looks at the tab (Chrome lets the pages of a collapsed group sleep).
+    if (wake) await send('Page.setWebLifecycleState', { state: 'active' }, page.sessionId);
+    const { result: doc } = await send('DOM.getDocument', { depth: -1, pierce: true }, page.sessionId);
+    const host = doc?.root && find(doc.root, (n) => (n.attributes || []).includes('data-t3bu-overlay'));
+    if (!host) return null;
+    const part = (cls) => find(host, (n) => classOf(n).includes(cls));
+    const cls = classOf(part('root'));
+    return { on: cls.includes('on'), busy: cls.includes('busy'), done: cls.includes('done'), action: textOf(part('action')), label: textOf(part('label')), pointer: classOf(part('cursor')).includes('placed') };
+  } finally {
+    await page.detach();
+  }
+}
 
 // ---------------------------------------------------------------- connection without a token
 
@@ -360,10 +400,22 @@ r = await tool('evaluate', { script: 'return [document.visibilityState, document
 check(r.text.includes('visible,true'), 'the background tab behaves like a visible, focused page', r.text);
 r = await tool('evaluate', { script: 'return !!document.querySelector("[data-t3bu-overlay]")' });
 check(r.text.includes('true'), 'the indicator is on the page', r.text);
+// Nothing happens for a while (the agent thinks): the indicator stays, and says so.
+await sleep(2500);
+let ov = await overlay((u) => u === `${base}/`);
+check(!!ov && ov.on && !ov.done && !ov.busy && ov.pointer, 'the indicator stays between two steps, with the pointer where it was', JSON.stringify(ov));
+// (Chrome picks the language of the extension's texts by itself: ask it for the words.)
+const words = JSON.parse(await sw.evaluate(`JSON.stringify({think: chrome.i18n.getMessage('actThink'), done: chrome.i18n.getMessage('overlayDone')})`));
+check(!!words.think && ov?.action === words.think && ov?.label === 'Chat A', 'meanwhile the pill names the chat and says that it is thinking', JSON.stringify(ov));
 r = await tool('console_logs');
 check(!r.error && r.text.includes('page loaded') && r.text.includes('[warn] clicked'), 'console_logs with earlier messages', r.text);
+r = await tool('snapshot');
 r = await tool('scroll', { to: 'bottom' });
 check(!r.error && /now at [1-9]/.test(r.text), 'scroll bottom', r.text);
+r = await tool('snapshot', { delta: true });
+check(!r.error && r.text.includes('No changes'), 'scrolling alone is no change for a delta snapshot', r.text);
+r = await tool('snapshot');
+check(r.text.includes('textbox "Name"') && r.text.includes('(offscreen)'), 'a full snapshot says what is out of view', r.text);
 r = await tool('scroll', { text_match: 'Send' });
 check(!r.error, 'scroll to element', r.text);
 const shotStart = Date.now();
@@ -376,6 +428,12 @@ check(!r.error && r.image?.data?.startsWith('iVBOR'), 'screenshot of one element
 r = await tool('screenshot', { full_page: true });
 check(!r.error && r.image?.data?.startsWith('iVBOR') && r.text.includes('full page'), 'screenshot of the full page', r.text);
 r = await tool('click', { text_match: 'To the second page' });
+// The new page has the indicator before the agent does anything there.
+ov = await until(async () => {
+  const o = await overlay('/two.html');
+  return o?.on ? o : null;
+}, 4000);
+check(!!ov && ov.pointer && !ov.done, 'on the next page the indicator is there by itself, pointer included', JSON.stringify(ov));
 r = await tool('wait_for', { url: '/two', timeout_ms: 5000 });
 check(!r.error, 'a click on a link navigates', r.text);
 r = await tool('click', { ref: goRef });
@@ -415,8 +473,21 @@ r = await tool('evaluate', { script: 'return [first.value, city.value, size.valu
 check(r.text.includes('Ada|Köln|L'), 'fill_form: the values are there', r.text);
 r = await tool('fill_form', { fields: [{ selector: '#first', value: 'B' }, { selector: '#nothere', value: 'x' }] });
 check(r.error && r.text.includes('Filled 1 of 2') && r.text.includes('Field 2 failed'), 'fill_form stops at the first failure', r.text);
-r = await tool('evaluate', { script: 'const a = Number(frames.textContent); await new Promise(r => setTimeout(r, 400)); return Number(frames.textContent) - a' });
-check(Number(r.text.match(/\d+/)?.[0] || 0) >= 5, 'animation frames keep running in the background tab', r.text);
+// Checkboxes a page hides behind its own drawing: still listed, and clicked where the user would.
+r = await tool('snapshot', { area: '#sizes' });
+const s9 = (r.text.match(/([a-z0-9]+\.\d+) checkbox "Size 9"/) || [])[1];
+const s10 = (r.text.match(/([a-z0-9]+\.\d+) checkbox "Size 10"/) || [])[1];
+check(!!s9 && !!s10, 'snapshot lists checkboxes the page hides (one pixel big; transparent on top of its label)', r.text);
+r = await tool('click', { ref: s9, snapshot: true });
+check(!r.error && /\+ \S+ checkbox "Size 9" checked/.test(r.text) && r.text.includes('(changes:') && !r.text.includes('"City"'), 'after a snapshot of one area, the snapshot of a click is still only what changed', r.text);
+r = await tool('wait_for', { text: 'Size 9: true', timeout_ms: 2000 });
+check(!r.error, 'a one-pixel checkbox is ticked through its label', r.text);
+r = await tool('click', { ref: s10 });
+r = await tool('wait_for', { text: 'Size 10: true', timeout_ms: 2000 });
+check(!r.error, 'a transparent checkbox is ticked', r.text);
+// A hidden page gets no animation frames at all; how many a second depends on the machine.
+r = await tool('evaluate', { script: 'const a = Number(frames.textContent); await new Promise(r => setTimeout(r, 700)); return Number(frames.textContent) - a' });
+check(Number(r.text.match(/\d+/)?.[0] || 0) >= 2, 'animation frames keep running in the background tab', r.text);
 r = await tool('drag', { text_match: 'One', to_text_match: 'Three' });
 r = await tool('wait_for', { text: 'Order: Two,Three,One', timeout_ms: 3000 });
 check(!r.error, 'drag: list reordered with mouse events', r.text);
@@ -552,6 +623,54 @@ await popup.evaluate(`document.querySelector('#ask-list [data-site="anything.tes
 r = await tool('open', { url: `${base}/` });
 check(!r.error, 'back on an allowed website', r.text);
 
+// ---------------------------------------------------------------- a chat inside T3 Code
+
+// T3 Code tells what a chat is called and whether it is still running; here a script stands in
+// for its command line.
+const fakeCli = join(tmp, 't3');
+const runningFlag = join(tmp, 'thread-running');
+const asked = join(tmp, 't3-asked');
+writeFileSync(
+  fakeCli,
+  `#!/bin/sh\necho "$*" >> '${asked}'\nif [ -e '${runningFlag}' ]; then s=running; r='"run-1"'; else s=completed; r=null; fi\nprintf '{"thread":{"id":"%s","title":"Thread from T3","status":"%s","activeRunId":%s}}\\n' "$3" "$s" "$r"\n`,
+);
+chmodSync(fakeCli, 0o755);
+writeFileSync(runningFlag, '');
+const t = mcpClient('T3 thread', { ...baseEnv, T3CODE_THREAD_ID: 'thread-1', T3CODE_CLI_PATH: fakeCli }, false);
+clients.push(t);
+await t.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e-t3', version: '1' } });
+r = await t.tool('open', { url: `${base}/two.html?t3` });
+check(!r.error, 'a chat inside T3 Code opens its tab', r.text);
+g = await groups();
+check(g.some((x) => x.title === 'Thread from T3'), "its tab group carries the thread's title", JSON.stringify(g));
+// While the thread runs, the page keeps showing the agent at work, without any tool call.
+await sleep(8000);
+ov = await overlay('two.html?t3');
+const askedTimes = () => (existsSync(asked) ? readFileSync(asked, 'utf8').trim().split('\n').filter((l) => l === 'thread show thread-1 --json').length : 0);
+check(!!ov && ov.on && !ov.done && ov.label === 'Thread from T3' && askedTimes() >= 2, 'while the thread runs the indicator stays (T3 Code is asked after a quiet while)', `${JSON.stringify(ov)}, asked ${askedTimes()}×`);
+// The thread ends: green, the word "Done", and then the page is left alone. (Chrome lets the
+// pages of a collapsed tab group sleep; the checks look at the tab like a person would.)
+rmSync(runningFlag);
+ov = await until(async () => {
+  const o = await overlay('two.html?t3', { wake: true });
+  return o?.done ? o : null;
+}, 16_000, 250);
+check(!!ov && ov.on && !!words.done && ov.action === words.done, 'when the thread is done the indicator turns green and says so', `${JSON.stringify(ov)}, asked ${askedTimes()}×`);
+const groupColour = async (title) => (await groups()).find((x) => x.title === title)?.color;
+check((await groupColour('Thread from T3')) === 'green', "the chat's tab group turns green as well", JSON.stringify(await groups()));
+ov = await until(async () => {
+  const o = await overlay('two.html?t3', { wake: true });
+  return o && !o.on ? o : null;
+}, 8000, 250);
+check(!!ov && !ov.on && !ov.done, 'a moment later it is gone', JSON.stringify(await overlay('two.html?t3')));
+// The next task starts it again.
+writeFileSync(runningFlag, '');
+r = await t.tool('snapshot', { mode: 'text' });
+ov = await overlay('two.html?t3');
+check(!r.error && !!ov && ov.on && !ov.done && (await groupColour('Thread from T3')) === 'blue', 'with the next step it is back, in its working colour (tab group too)', `${JSON.stringify(ov)} ${JSON.stringify(await groups())}`);
+r = await t.tool('close_tab');
+t.proc.kill();
+
 // ---------------------------------------------------------------- stop and resume
 
 const agentButton = (label) => `document.querySelector('#agents [data-label="${label}"] [data-action]')`;
@@ -573,14 +692,6 @@ const { result: all } = await send('Target.getTargets');
 const bTab = all.targetInfos.find((t) => t.type === 'page' && t.url.includes('/two.html'));
 const bPage = await attach(bTab.targetId);
 const { result: doc } = await send('DOM.getDocument', { depth: -1, pierce: true }, bPage.sessionId);
-const find = (node, test) => {
-  if (test(node)) return node;
-  for (const c of [...(node.children || []), ...(node.shadowRoots || [])]) {
-    const hit = find(c, test);
-    if (hit) return hit;
-  }
-  return null;
-};
 const stopBtn = find(doc.root, (n) => n.nodeName === 'BUTTON');
 check(!!stopBtn, 'the indicator has a Stop button');
 if (stopBtn) {

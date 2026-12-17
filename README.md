@@ -17,7 +17,9 @@ Code, Codex, Cursor and others).
 - **You decide per website.** Block, read only, or full access. Websites without a rule ask
   you first, or you choose "Allow everything".
 - **You see what happens.** On the page: the agent's own pointer, a frame, the chat's name and
-  a Stop button. In the popup: who is working, pause and resume per chat.
+  a Stop button. They stay for as long as the agent is at work, also while it thinks and from
+  page to page. When it is done, the page and the chat's tab group turn green. In the popup:
+  who is working, pause and resume per chat.
 - **Several chats at once.** Every chat has its own tabs and its own selected tab.
 - **Nothing to configure.** No token to copy. One small program, about 1 MB, no Node.
 
@@ -116,6 +118,9 @@ t3-browser-use mcp ──┤→ broker on 127.0.0.1:47911 (the first process; ot
 - **Chrome's debugging bar.** While an agent works, Chrome shows "T3 Browser Use started
   debugging this browser". That is Chrome's notice for the way real clicks and typing reach a
   page. It disappears two minutes after the agent's last action.
+- **When an agent counts as done.** Inside T3 Code the chat itself says so: the page and the tab
+  group turn green a few seconds after the chat's turn ends. Other clients do not tell, so
+  there an agent counts as done after 45 seconds without a browser action.
 - **Where agents work.** By default in a collapsed tab group in the window you use. The options
   page can give them a window of their own instead.
 - **Two browser profiles.** One is connected at a time; the popup of the other offers "Use this

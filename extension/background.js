@@ -8,7 +8,7 @@
 import { decide, dismiss, onAccessChange, pendingRequests } from './access.js';
 import { release } from './cdp.js';
 import { run } from './commands.js';
-import { hide } from './indicator.js';
+import { halt, hide, holdLeft } from './indicator.js';
 import { linkStatus, reconnect, restartManual, startLinks } from './links.js';
 import { getSession, listSessions, onSessionsChange, setPaused } from './sessions.js';
 import { DEFAULT_MODES, LEVELS, levelFor, loadSettings, parseSite, siteOf, updateSettings } from './settings.js';
@@ -81,6 +81,7 @@ async function stopSession(id, paused) {
   await setPaused(id, paused);
   if (!paused) return;
   const s = await getSession(id);
+  if (s) halt(s);
   for (const tabId of s?.tabs || []) {
     release(tabId);
     hide(tabId);
@@ -139,6 +140,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   // The Stop button of the indicator on a page.
   if (msg.type === 'overlay-stop') {
     if (sender.tab && typeof msg.sessionId === 'string') stopSession(msg.sessionId, true).then(changed);
+    return false;
+  }
+  // An indicator without news for long asks whether its agent is still at work.
+  if (msg.type === 'overlay-ttl') {
+    reply({ left: sender.tab ? holdLeft(sender.tab.id) : 0 });
     return false;
   }
   // Everything else decides what agents may do: only the extension's own pages may ask.
