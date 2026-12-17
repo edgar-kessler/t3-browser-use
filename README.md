@@ -1,4 +1,8 @@
+<img src="extension/icons/icon.svg" width="88" alt="">
+
 # T3 Browser Use
+
+**English** · [Deutsch](README.de.md)
 
 Let your coding agent work in **your own Chrome**: the one you are signed in to, with your
 tabs, cookies and extensions. It works in the background. Chrome does not come to the front,
@@ -20,6 +24,10 @@ Code, Codex, Cursor and others).
   a Stop button. They stay for as long as the agent is at work, also while it thinks and from
   page to page. When it is done, the page and the chat's tab group turn green. In the popup:
   who is working, pause and resume per chat.
+- **Many steps in one call.** Fill a form, click, wait, look: one call, one answer that says what
+  changed on the page.
+- **Debugging built in.** Console, network with bodies, page speed, CPU profile, computed CSS,
+  phone and dark mode, slow network, made-up server answers.
 - **Several chats at once.** Every chat has its own tabs and its own selected tab.
 - **Nothing to configure.** No token to copy. One small program, about 1 MB, no Node.
 
@@ -83,13 +91,59 @@ neither can a web page.
 
 ## Tools
 
-`open` `tabs` `select_tab` `show_tab` `navigate` `snapshot` `click` `type` `press_key` `fill_form`
-`select_option` `hover` `scroll` `drag` `upload_file` `wait_for` `screenshot` `evaluate`
-`handle_dialog` `console_logs` `network_requests` `downloads` `close_tab` `status`
+Seven tools. Everything an agent reads about them is about 6,500 characters (roughly 1,600
+tokens); version 0.1 had 24 tools and 17,600 characters.
 
-`snapshot` returns the page as a short list of interactive elements with refs
-(`k3f.12 button "Send"`), so the agent clicks by ref and needs no screenshot for most steps.
-Only `show_tab` brings a tab to the front, and agents are told to use it only when you ask.
+| Tool | What it does |
+| --- | --- |
+| `open` | Open a URL in the background and show the page |
+| `act` | Run up to 50 steps in one call, then show what changed |
+| `snapshot` | Read the page: elements with short refs, or its text |
+| `screenshot` | Window, one element or the full page; as a file if you like |
+| `evaluate` | Run JavaScript in the page |
+| `debug` | Find out why something does not work |
+| `tabs` | List, select, close, show |
+
+### Many steps, one call
+
+```json
+{"steps": [
+  {"click": "Accept all", "optional": true},
+  {"fill": {"First name": "Ada", "Country": "Germany", "Send me updates": true}},
+  {"click": "Continue"},
+  {"wait": "Review your order"}
+]}
+```
+
+```
+1. Skipped (optional): nothing visible matches "Accept all".
+2. Filled 3 field(s): textbox "First name" [a31]; combobox "Country" [a34] = "Germany"; …
+3. Clicked button "Continue" [a37].
+4. There after 315 ms.
++ ## Review your order
++ a86 button "Place order"
+```
+
+A target is a ref (`a37`), visible text (`Continue`), a CSS selector (`#save`) or a place
+(`@120,340`). Steps wait for their target, reach into frames and shadow DOM, and stop at the first
+failure. Verbs: `click` `type` `fill` `press` `select` `hover` `scroll` `drag` `upload` `wait`
+`dialog` `navigate` `open` `snapshot` `screenshot` `evaluate` `debug`.
+
+The same checkout form, filled in and sent, on both versions: 9 calls and 6,700 characters with
+0.1, 2 calls and 2,500 characters with 0.2.
+
+### Debugging
+
+| `debug` | Answer |
+| --- | --- |
+| `console`, `network`, `request` | Messages; numbered requests; one request with headers and bodies (keys and cookies hidden) |
+| `vitals`, `profile` | LCP, CLS, long tasks, slowest requests; which functions take the time |
+| `inspect` | Box, computed CSS, the rules behind it, listeners |
+| `emulate` | Phone size, dark mode, reduced motion, offline or slow network, slow CPU |
+| `mock` | Answer or block requests yourself, to test errors |
+| `storage`, `downloads`, `status` | Names of cookies and storage keys; files; the connection |
+
+`act` also reports new page errors and failed requests by itself.
 
 ## How it works
 
@@ -127,8 +181,9 @@ t3-browser-use mcp ──┤→ broker on 127.0.0.1:47911 (the first process; ot
   browser".
 - **Agent on another machine.** Possible today through a forwarded port, see
   [docs/remote.md](docs/remote.md). A hosted relay is designed there but not built.
-- **Tested on** macOS with Chrome 158. Linux should work the same way. Windows support is
-  written but untested; reports are welcome.
+- **Tested on** macOS with Chrome 158. The end-to-end test also runs on Linux. On Windows the
+  program is built and tested automatically, but nobody has used it there by hand yet; reports
+  are welcome.
 
 ## Uninstall
 

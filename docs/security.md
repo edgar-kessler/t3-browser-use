@@ -29,8 +29,18 @@ every command, against the address the tab has at that moment:
 - A link or redirect to another website does not carry the permission along. The agent gets
   the host name, not the page.
 - Tabs on websites that are not allowed are not listed, not even their titles.
+- The same goes for frames inside a page: a frame of another website is read, clicked or typed
+  into only if you allowed that website.
+- A tab that a page opens while the agent works in it belongs to the agent; its website needs your
+  permission like any other.
+- Looking at what was sent (`debug request`), changing how a page behaves (`emulate`, `mock`) and
+  running scripts need full access. Cookies, authorization headers and keys in requests are never
+  shown; `storage` lists names and sizes, not values.
 - Downloads are listed only when they come from an allowed website.
 - `chrome://` pages, the Web Store and other extensions are out of reach for any extension.
+
+The extension asks Chrome for `webNavigation` to notice which page opened a new tab. It keeps no
+history.
 
 Approval is given in the popup or the options page, nowhere else. The indicator on the page
 has a Stop button and nothing that grants access.
