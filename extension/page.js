@@ -2,7 +2,8 @@
 // Injected on demand by pages.js and kept per document: refs are stable for as long as the
 // document lives ("<doc><number>", e.g. "b12"; pages.js gives every document its own letters).
 // Every function returns {ok: true, ...} or {ok: false, error} and never throws. `missing: true`
-// with an error: nothing was done, and trying again in a moment may find the element.
+// with an error: nothing was done, and trying again in a moment may find the element ('later': it is
+// there, but not ready).
 (() => {
   if (globalThis.__t3bu) return;
 
@@ -440,7 +441,7 @@
   // `a.keep`: scroll only as far as needed to see it (dragging: source and target both in view).
   function point(a) {
     return withTarget(a, (el) => {
-      if (a.press && (el.disabled || el.getAttribute('aria-disabled') === 'true')) return { ok: false, missing: true, error: `${describe(el)} is disabled.` };
+      if (a.press && (el.disabled || el.getAttribute('aria-disabled') === 'true')) return { ok: false, missing: 'later', error: `${describe(el)} is disabled.` };
       // A hidden checkbox is clicked where the user would: on its label, near the start (a
       // label's middle may be a link).
       const on = face(el) || el;
@@ -507,7 +508,7 @@
         const inner = el.querySelector?.('input, textarea, [contenteditable=""], [contenteditable=true]');
         if (inner) el = inner;
       }
-      if (el.disabled || el.readOnly) return { ok: false, missing: true, error: `${describe(el)} is disabled or read-only.` };
+      if (el.disabled || el.readOnly) return { ok: false, missing: 'later', error: `${describe(el)} is disabled or read-only.` };
     } else {
       el = deepActive();
       if (!el || el === document.body) return { ok: false, error: 'No element is focused. Give ref, selector or text_match.' };

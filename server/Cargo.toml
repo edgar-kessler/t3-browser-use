@@ -10,7 +10,7 @@ publish = false
 build = "build.rs"
 
 [dependencies]
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] } # the order of fields in a form matters
 sha1 = "0.10"
 base64 = "0.22"
 getrandom = "0.3"

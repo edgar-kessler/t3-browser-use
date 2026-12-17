@@ -48,7 +48,7 @@ function nextDoc() {
 class PageError extends Error {
   constructor(out) {
     super(out.error);
-    this.missing = !!out.missing;
+    this.missing = out.missing;
   }
 }
 
@@ -133,7 +133,7 @@ async function placeOf(tabId, frameId) {
 export async function onTarget(tab, ctx, fn, a, need = 'full') {
   const tabId = tab.id;
   const end = Date.now() + Math.min(PATIENCE_MS, Math.max(0, ctx.timeoutMs - 2000));
-  for (;;) {
+  for (let tries = 1; ; tries++) {
     let problem;
     try {
       const out = await page(tabId, fn, a);
@@ -143,7 +143,7 @@ export async function onTarget(tab, ctx, fn, a, need = 'full') {
     }
     const stale = a.ref && /belongs to an earlier page/.test(problem.message);
     if (!problem.missing && !stale) throw problem;
-    const frames = await childFrames(tabId, ctx.site);
+    const frames = problem.missing === 'later' ? [] : await childFrames(tabId, ctx.site);
     const settings = frames.length ? await loadSettings() : null;
     for (const f of frames) {
       if (a.ref && !(f.doc && a.ref.startsWith(f.doc) && /^\d+$/.test(a.ref.slice(f.doc.length)))) continue;
@@ -164,7 +164,8 @@ export async function onTarget(tab, ctx, fn, a, need = 'full') {
         if (!e.missing) throw e;
       }
     }
-    if (stale || Date.now() > end) {
+    // (A few tries in any case: on a busy computer one alone can take the whole time.)
+    if (stale || (Date.now() > end && tries > 4)) {
       const closed = [...new Set(frames.filter((f) => !f.own && !readable(settings, f.url)).map((f) => f.site))];
       if (closed.length && !stale) problem.message += ` (Not searched: frames of ${closed.slice(0, 4).join(', ')}, which the user has not allowed.)`;
       throw problem;

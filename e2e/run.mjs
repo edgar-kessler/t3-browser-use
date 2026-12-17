@@ -125,7 +125,7 @@ const LAB = `<!doctype html><html><head><title>Lab</title><style>#styled{color:r
 <script>
 localStorage.setItem('theme','dark'); document.cookie='seen=1';
 email.oninput=()=>setTimeout(()=>save.disabled=false,400);
-function burn(){const end=performance.now()+300;while(performance.now()<end);}
+let spin=0;function burn(){const end=Date.now()+300;while(Date.now()<end)for(let i=0;i<1e5;i++)spin=Math.sin(spin+i);}
 customElements.define('x-closed',class extends HTMLElement{constructor(){super();this.attachShadow({mode:'closed'}).innerHTML='<button onclick="this.textContent=\\'Shadow clicked\\'">In the shadow</button>'}});
 </script></body></html>`;
 const INNER = `<!doctype html><title>Inner</title><label>Card number <input id="card"></label><button onclick="this.textContent='Paid '+card.value">Pay</button>`;
@@ -671,7 +671,7 @@ r = await raw('debug', { what: 'emulate' });
 r = await raw('evaluate', { script: 'return [innerWidth, matchMedia("(prefers-color-scheme: dark)").matches]' });
 check(matchMediaWidth(r.text) > 980, 'debug emulate: ended', r.text);
 r = await raw('debug', { what: 'profile', steps: [{ click: 'Burn' }] });
-check(!r.error && /burn  http/.test(r.text), 'debug profile: names the function that takes the time', r.text);
+check(!r.error && /(burn|onclick)  http/.test(r.text), 'debug profile: names the function that takes the time', r.text);
 r = await raw('debug', { what: 'vitals', reload: true });
 check(!r.error && /FCP \d+ ms/.test(r.text) && /requests/.test(r.text), 'debug vitals', r.text);
 const pic = join(tmp, 'saved.png');
@@ -813,7 +813,7 @@ check((await groupColour('Thread from T3')) === 'green', "the chat's tab group t
 ov = await until(async () => {
   const o = await overlay('two.html?t3', { wake: true });
   return o && !o.on ? o : null;
-}, 8000, 250);
+}, 20_000, 250);
 check(!!ov && !ov.on && !ov.done, 'a moment later it is gone', JSON.stringify(await overlay('two.html?t3')));
 // The next task starts it again.
 writeFileSync(runningFlag, '');

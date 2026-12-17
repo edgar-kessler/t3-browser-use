@@ -119,12 +119,15 @@ export async function profileText(tabId, during) {
     if (method === 'Tracing.tracingComplete') complete();
   };
   chrome.debugger.onEvent.addListener(note);
-  const start = Date.now();
+  let start;
   try {
     await cdp(tabId, 'Tracing.start', { transferMode: 'ReportEvents', traceConfig: { recordMode: 'recordContinuously', includedCategories: ['disabled-by-default-v8.cpu_profiler', 'blink.user_timing'], excludedCategories: ['*'] } });
+    start = Date.now();
+    await sleep(150); // until every process records
     try {
       await during();
     } finally {
+      await sleep(100);
       // The trace has every page of the browser: this mark says which process is ours.
       await inPage(tabId, `void performance.mark('${mark}')`).catch(() => {});
       await cdp(tabId, 'Tracing.end');
@@ -137,17 +140,20 @@ export async function profileText(tabId, during) {
   const pid = events.find((e) => e.name === mark)?.pid;
   const self = new Map();
   const nodes = new Map();
+  const running = new Map(); // profile → the function of its last sample
   let busy = 0;
-  for (const e of events) {
-    if (e.name !== 'ProfileChunk' || e.pid !== pid) continue;
+  // In order of time: a chunk names functions that later ones refer to.
+  for (const e of events.filter((x) => x.name === 'ProfileChunk' && x.pid === pid).sort((a, b) => a.ts - b.ts)) {
     const { cpuProfile = {}, timeDeltas = [] } = e.args.data;
     for (const n of cpuProfile.nodes || []) nodes.set(`${e.id}/${n.id}`, n.callFrame);
     (cpuProfile.samples || []).forEach((id, i) => {
-      const f = nodes.get(`${e.id}/${id}`);
+      // A delta is the time since the sample before: it belongs to that one.
+      const f = running.get(e.id);
+      running.set(e.id, nodes.get(`${e.id}/${id}`));
       const ms = (timeDeltas[i] || 0) / 1000;
       if (!f || ms < 0 || /^\((idle|root)\)$/.test(f.functionName)) return;
       busy += ms;
-      const key = f.url ? `${f.functionName || '(anonymous)'}  ${cleanUrl(f.url)}:${f.lineNumber + 1}` : f.functionName;
+      const key = f.url ? `${f.functionName || '(anonymous)'}  ${cleanUrl(f.url)}:${f.lineNumber + 1}` : f.functionName.replace('(program)', '(browser code)') || '(native)';
       self.set(key, (self.get(key) || 0) + ms);
     });
   }
