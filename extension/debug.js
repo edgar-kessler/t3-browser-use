@@ -104,6 +104,8 @@ export async function vitalsText(tabId) {
   ].join('\n');
 }
 
+const FLUSH = Array.from({ length: 14 }).reduce((inner, _, i) => `(function t3bu${i}(){${inner}})();`, 'const end=performance.now()+120;for(let i=1;i%1e4||performance.now()<end;i++);');
+
 /**
  * CPU profile while `during` runs: the functions that took the time themselves. Extensions have no
  * Profiler domain, so this reads the samples from a trace.
@@ -129,7 +131,9 @@ export async function profileText(tabId, during) {
     } finally {
       await sleep(100);
       // The trace has every page of the browser: this mark says which process is ours.
-      await inPage(tabId, `void performance.mark('${mark}')`).catch(() => {});
+      // Chrome hands samples on once there are 100, or 10 new functions, and drops the rest at the
+      // end: on a busy computer that was everything. So a stack of new functions goes last.
+      await inPage(tabId, `performance.mark('${mark}');${FLUSH}`).catch(() => {});
       await cdp(tabId, 'Tracing.end');
     }
     await Promise.race([ended, sleep(10_000)]);
@@ -151,7 +155,7 @@ export async function profileText(tabId, during) {
       const f = running.get(e.id);
       running.set(e.id, nodes.get(`${e.id}/${id}`));
       const ms = (timeDeltas[i] || 0) / 1000;
-      if (!f || ms < 0 || /^\((idle|root)\)$/.test(f.functionName)) return;
+      if (!f || ms < 0 || /^(\((idle|root)\)|t3bu\d+)$/.test(f.functionName)) return;
       busy += ms;
       const key = f.url ? `${f.functionName || '(anonymous)'}  ${cleanUrl(f.url)}:${f.lineNumber + 1}` : f.functionName.replace('(program)', '(browser code)') || '(native)';
       self.set(key, (self.get(key) || 0) + ms);
