@@ -18,7 +18,7 @@
     '[role=menuitem]', '[role=menuitemcheckbox]', '[role=menuitemradio]', '[role=option]',
     '[role=combobox]', '[role=textbox]', '[role=searchbox]', '[role=slider]', '[role=spinbutton]',
     '[role=treeitem]', '[role=gridcell]', '[contenteditable=""]', '[contenteditable=true]',
-    '[tabindex]:not([tabindex="-1"])', '[onclick]',
+    '[tabindex]:not([tabindex="-1"])', '[onclick]', '[draggable=true]',
   ].join(',');
 
   function refOf(el) {
@@ -111,7 +111,18 @@
       );
     }
     if (el.isContentEditable) return 'textbox';
-    return el.matches(INTERACTIVE) ? 'clickable' : tag;
+    return el.matches(INTERACTIVE) || hands.has(el) ? 'clickable' : tag;
+  }
+
+  // Plain elements that the page shows as clickable: the mouse becomes a hand there. Only the
+  // outermost one counts, and it needs something to recognise it by.
+  const hands = new WeakSet();
+  function hand(el) {
+    if (getComputedStyle(el).cursor !== 'pointer' || el === document.body || (el.tagName === 'LABEL' && el.control)) return false;
+    const up = el.parentElement || el.getRootNode().host;
+    if (!up || getComputedStyle(up).cursor === 'pointer' || !(name(el) || el.querySelector('svg, img'))) return false;
+    hands.add(el);
+    return true;
   }
 
   function name(el) {
@@ -195,6 +206,7 @@
     if (aria('aria-expanded') === 'true') parts.push('expanded');
     if (aria('aria-expanded') === 'false') parts.push('collapsed');
     if (aria('aria-current') && aria('aria-current') !== 'false') parts.push('current');
+    if (aria('draggable') === 'true') parts.push('draggable');
     if (tag === 'details') parts.push(el.open ? 'open' : 'closed');
     if (deepActive() === el) parts.push('focused');
     return parts.join(' ');
@@ -254,6 +266,24 @@
 
   const WHOLE = 'interactive|||';
 
+  // What an action says ("Saved", an error) is mostly plain text: that counts as a change too.
+  const textLines = () => [...new Set((document.body?.innerText || '').split('\n').map((l) => clean(l, 160)).filter(Boolean))];
+  let lastText = null;
+  function newText(shown) {
+    const was = lastText;
+    const now = textLines();
+    lastText = new Set(now);
+    return was ? now.filter((l) => !was.has(l) && !shown.includes(clean(l, 80).slice(0, 78))) : [];
+  }
+
+  // Back to a page Chrome had kept: the agent has seen another one in between.
+  addEventListener('pageshow', (e) => {
+    if (!e.persisted) return;
+    prev.clear();
+    lastText = null;
+    lastHeader = '';
+  });
+
   /** One line per interactive element and heading below `root`. */
   function interactiveLines(root, search, urls) {
     const lines = [];
@@ -261,7 +291,7 @@
     for (const el of all(root)) {
       const tag = el.tagName.toLowerCase();
       const heading = /^h[1-6]$/.test(tag) || el.getAttribute('role') === 'heading';
-      if (!heading && !el.matches(INTERACTIVE)) continue;
+      if (!heading && !el.matches(INTERACTIVE) && !hand(el)) continue;
       if (!visible(el)) continue;
       let l;
       if (heading) {
@@ -307,8 +337,11 @@
     // after the next action then shows what that action changed, not the page all over again.
     if (key !== WHOLE) prev.set(WHOLE, interactiveLines(document.body || document.documentElement, '', false));
     const d = diff(key, lines, !!a.delta);
+    const fresh = newText(d.lines.join('\n'));
+    const said = d.changes && key === WHOLE ? fresh : [];
     let body;
-    if (d.changes && !d.lines.length) body = 'No changes.';
+    if (d.changes && !d.lines.length && said.length) body = '';
+    else if (d.changes && !d.lines.length) body = 'No changes.';
     else if (mode === 'text') {
       const max = Math.max(200, Number(a.max_chars) || 6000);
       body = d.lines.join('\n') || (search ? `Nothing matches ${quote(a.search)}.` : 'No text.');
@@ -319,11 +352,15 @@
       if (d.lines.length > limit) body += `\n… (${d.lines.length - limit} more lines; snapshot with area, search or limit shows them)`;
       if (!d.lines.length) body = search ? `Nothing matches ${quote(a.search)}.` : 'No interactive elements.';
     }
+    if (said.length) {
+      body += `${body ? '\n' : ''}${said.slice(0, 12).map((l) => `+ text ${quote(l)}`).join('\n')}`;
+      if (said.length > 12) body += `\n… (${said.length - 12} more new lines of text; snapshot with mode "text" shows them)`;
+    }
     const head = header();
     const same = d.changes && head === lastHeader;
     lastHeader = head;
     return {
-      ok: true, head: same ? '' : head, body, url: location.href, count: d.lines.length, changes: !!d.changes,
+      ok: true, head: same ? '' : head, body, url: location.href, count: d.lines.length + said.length, changes: !!d.changes,
       frames: [...document.querySelectorAll('iframe, frame')].filter((f) => f.clientWidth >= 40 && f.clientHeight >= 24 && rendered(f, true)).length,
     };
   }
@@ -350,24 +387,28 @@
   // ---------------------------------------------------------------- frames
 
   // Where a frame sits in the window. Frames of other websites cannot see their parent, so each
-  // one asks it ("where am I?") and the parent adds its own place, up to the top.
-  const places = new Map(); // token → {x, y} (top frame only)
+  // one asks it ("where am I?") and the parent adds its own place, up to the top. `k`: a frame may
+  // be drawn larger or smaller than it thinks (transform, zoom).
+  const places = new Map(); // token → {x, y, k} (top frame only)
   addEventListener('message', (e) => {
     const d = e.data;
-    if (!d || typeof d.t3buPlace !== 'string' || !Number.isFinite(d.x) || !Number.isFinite(d.y)) return;
+    if (!d || typeof d.t3buPlace !== 'string' || ![d.x, d.y, d.k, d.w].every(Number.isFinite)) return;
     e.stopImmediatePropagation();
     const el = all(document.documentElement).find((f) => /^I?FRAME$/.test(f.tagName) && f.contentWindow === e.source);
     if (!el) return;
     const r = el.getBoundingClientRect();
     const s = getComputedStyle(el);
-    const x = d.x + r.left + el.clientLeft + parseFloat(s.paddingLeft);
-    const y = d.y + r.top + el.clientTop + parseFloat(s.paddingTop);
-    if (window === top) places.set(d.t3buPlace, { x, y });
-    else parent.postMessage({ t3buPlace: d.t3buPlace, x, y }, '*');
+    const [left, right, above] = [s.paddingLeft, s.paddingRight, s.paddingTop].map(parseFloat);
+    const drawn = r.width / (el.offsetWidth || r.width);
+    let k = ((el.clientWidth - left - right) * drawn) / d.w;
+    if (Math.abs(k - 1) < 0.01) k = 1; // rounding
+    const at = { x: r.left + (el.clientLeft + left) * drawn + d.x * k, y: r.top + (el.clientTop + above) * drawn + d.y * k, k: d.k * k };
+    if (window === top) places.set(d.t3buPlace, at);
+    else parent.postMessage({ t3buPlace: d.t3buPlace, ...at, w: innerWidth }, '*');
   }, true);
 
   function askPlace(a) {
-    parent.postMessage({ t3buPlace: a.token, x: 0, y: 0 }, '*');
+    parent.postMessage({ t3buPlace: a.token, x: 0, y: 0, k: 1, w: innerWidth }, '*');
     return { ok: true };
   }
 
@@ -399,7 +440,7 @@
     if (a.ref) return byRef(a.ref);
     if (a.at) {
       let el = document.elementFromPoint(a.at.x, a.at.y);
-      for (let inner; (inner = el?.shadowRoot?.elementFromPoint(a.at.x, a.at.y)) && inner !== el; ) el = inner;
+      for (let inner; (inner = el && shadow(el)?.elementFromPoint(a.at.x, a.at.y)) && inner !== el; ) el = inner;
       return el ? { el } : { error: `Nothing is at ${a.at.x},${a.at.y} (the window is ${innerWidth}×${innerHeight}).` };
     }
     if (a.selector) {
@@ -460,8 +501,8 @@
       const y = Math.min(Math.max(r.top + dy, 1), innerHeight - 1);
       let covered = null;
       let hit = document.elementFromPoint(x, y);
-      while (hit && hit.shadowRoot) {
-        const inner = hit.shadowRoot.elementFromPoint(x, y);
+      while (hit && shadow(hit)) {
+        const inner = shadow(hit).elementFromPoint(x, y);
         if (!inner || inner === hit) break;
         hit = inner;
       }
@@ -494,6 +535,35 @@
     return tag === 'textarea' || (tag === 'input' && !['checkbox', 'radio', 'submit', 'button', 'reset', 'file', 'image', 'range', 'color'].includes(el.type));
   }
 
+  // Fields with a picker take no typing: they get their value directly.
+  const LIKE = { date: '2026-12-31', time: '14:30', month: '2026-12', week: '2026-W52', 'datetime-local': '2026-12-31T14:30', color: '#2f55e0', range: '50' };
+  function pick(el, value) {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const before = el.value;
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    el.focus();
+    set.call(el, value);
+    const wrong = el.type === 'color' ? el.value !== value.toLowerCase() : el.type === 'range' ? !Number.isFinite(parseFloat(value)) : value && !el.value;
+    if (wrong) {
+      set.call(el, before);
+      return { ok: false, error: `${describe(el)} does not take ${quote(value)}. It wants a value like ${LIKE[el.type]}.` };
+    }
+    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return { ok: true, kind: 'set', ref: refOf(el), desc: describe(el), now: el.value, box: boxOf(el) };
+  }
+
+  /** Is a checkbox or switch on? */
+  function isOn(a) {
+    return withTarget(a, (el) => ({ ok: true, on: el.checked ?? el.getAttribute('aria-checked') === 'true' }));
+  }
+
+  /** What has the focus now (after Tab). */
+  function focused() {
+    const el = deepActive();
+    return { ok: true, desc: el && el !== document.body ? `${describe(el)} [${refOf(el)}]` : 'nothing' };
+  }
+
   // Focus the field and select its content (replace), or put the cursor at the end (append).
   function focusField(a) {
     let el;
@@ -509,7 +579,7 @@
       if (box) {
         const on = el.checked ?? el.getAttribute('aria-checked') === 'true';
         const want = !/^(false|off|no|0|)$/i.test(String(a.value ?? ''));
-        return on === want ? { ok: true, kind: 'same', ref: refOf(el), desc: describe(el), box: boxOf(face(el) || el) } : { ...point(a), kind: 'check' };
+        return on === want ? { ok: true, kind: 'same', ref: refOf(el), desc: describe(el), box: boxOf(face(el) || el) } : { ...point(a), kind: 'check', want };
       }
       // A label or wrapper: take the field inside.
       if (!isField(el) && !el.isContentEditable) {
@@ -517,11 +587,12 @@
         if (inner) el = inner;
       }
       if (el.disabled || el.readOnly) return { ok: false, missing: 'later', error: `${describe(el)} is disabled or read-only.` };
+      if (el.tagName === 'INPUT' && Object.hasOwn(LIKE, el.type)) return pick(el, String(a.value ?? ''));
     } else {
       el = deepActive();
       if (!el || el === document.body) return { ok: false, error: 'No element is focused. Give a target: a ref, visible text or a CSS selector.' };
     }
-    if (!isField(el) && !el.isContentEditable) return { ok: false, error: `${describe(el)} is not a text field.` };
+    if (!isField(el) && !el.isContentEditable) return { ok: false, error: `${describe(el)} is not a text field.${/^(combobox|listbox)$/.test(role(el)) ? ' Click it and then click the option.' : ''}` };
     if (el.disabled || el.readOnly) return { ok: false, error: `${describe(el)} is disabled or read-only.` };
     el.scrollIntoView({ block: 'center', behavior: 'instant' });
     el.focus();
@@ -657,7 +728,7 @@
       const body = (document.body?.innerText || '').replace(/\s+/g, ' ').toLowerCase();
       if (body.includes(t) !== want) return { ok: true, met: false, frames };
     }
-    return { ok: true, met: true };
+    return { ok: true, met: true, frames };
   }
 
   // Rectangle in the viewport (CSS pixels) for a screenshot of one element.
@@ -772,7 +843,7 @@
 
   const size = () => ({ ok: true, w: innerWidth, h: innerHeight, url: location.href });
 
-  const api = { doc: '', snapshot, quiet, size, askPlace, placeOf, mark, point, clickFallback, hoverFallback, focusField, setValue, fieldValue,
+  const api = { doc: '', snapshot, quiet, size, askPlace, placeOf, mark, isOn, focused, point, clickFallback, hoverFallback, focusField, setValue, fieldValue,
     submitFallback, keyFallback, selectOption, scroll, check, rect, metrics, fileTarget, unmarkFile, dropFiles,
     pasteFiles };
   globalThis.__t3bu = api;

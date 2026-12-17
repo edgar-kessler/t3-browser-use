@@ -82,6 +82,7 @@ const actionText = (method) => (ACTIONS[method] ? chrome.i18n.getMessage(ACTIONS
  * and focused; a discarded tab is loaded again.
  */
 async function wake(tab) {
+  if (dialogs.has(tab.id)) throw new Error(dialogNote(dialogs.get(tab.id))); // the page stands still
   if (tab.discarded || tab.status === 'unloaded') {
     await chrome.tabs.reload(tab.id);
     tab = await waitLoad(tab.id, 20_000);
@@ -197,7 +198,7 @@ async function loaded(t, p, ctx, text) {
   // The snapshot starts with title and address.
   if (!p.snapshot || ctx.batch || !may) return out(`${text}: ${describe(t, settings)}${still}`);
   ctx.site = siteOf(urlOf(t));
-  await wake(t);
+  if (!dialogs.has(t.id)) await wake(t);
   return out(`${text}${still}:\n${await look(t.id, ctx, false)}`);
 }
 
@@ -223,9 +224,9 @@ const named = (r) => (r.ref ? `${r.desc} [${r.ref}]` : r.desc);
 async function fillOne(tab, ctx, f) {
   const value = String(f.value ?? f.option ?? '');
   const t = await onTarget(tab, ctx, 'focusField', { ...f, value });
-  if (t.kind === 'select') {
+  if (t.kind === 'select' || t.kind === 'set') {
     await point(tab, ctx, { cursor: centre(t.box), box: t.box });
-    return { ...t, now: t.chosen };
+    return { ...t, now: t.now ?? t.chosen };
   }
   if (t.kind === 'same') return t;
   if (t.kind === 'check') {
@@ -234,7 +235,12 @@ async function fillOne(tab, ctx, f) {
       await point(tab, ctx, { cursor: { x: t.x, y: t.y }, click: true });
       await mouseClick(tab.id, t);
     }
-    return t;
+    for (let i = 0; i < 8; i++) {
+      const now = await page(tab.id, 'isOn', { ref: t.ref }, t.frameId).catch(() => null);
+      if (!now || now.on === t.want) return t; // (gone: the click led somewhere else)
+      await sleep(50);
+    }
+    throw new Error(`${t.desc} did not change when clicked${t.covered ? `: ${t.covered} covers it` : ''}.`);
   }
   await point(tab, ctx, { cursor: centre(t.box), box: t.box });
   if (await tryCdp(tab.id)) {
@@ -369,8 +375,12 @@ const commands = {
       checkUrl(p.url, 'navigate');
       await requireAccess(ctx.session, p.url, 'read', ctx.timeoutMs);
       await chrome.tabs.update(tab.id, { url: p.url });
-    } else if (p.to === 'back') await chrome.tabs.goBack(tab.id);
-    else if (p.to === 'forward') await chrome.tabs.goForward(tab.id);
+    } else if (p.to === 'back' || p.to === 'forward') {
+      const back = p.to === 'back';
+      await (back ? chrome.tabs.goBack(tab.id) : chrome.tabs.goForward(tab.id)).catch(() => {
+        throw new Error(`There is no ${back ? 'earlier' : 'later'} page in this tab.`);
+      });
+    }
     else if (p.to === 'reload') await chrome.tabs.reload(tab.id);
     else throw new Error('Give url or to (back, forward, reload).');
     return loaded(await waitLoad(tab.id, Math.min(ctx.timeoutMs - 2000, 40_000)), p, ctx, `Tab ${tab.id}`);
@@ -413,7 +423,9 @@ const commands = {
   async press_key(p, ctx) {
     const tab = await use(p, ctx, 'full');
     await guardDialog(tab.id, () => pressKey(tab.id, p.key, keyFallback(tab.id)));
-    return withSnapshot(tab.id, p, `Pressed ${p.key}.`, ctx, true);
+    // Where the focus went is all that Tab changes.
+    const on = /(^|\+)tab$/i.test(p.key) ? await page(tab.id, 'focused').catch(() => null) : null;
+    return withSnapshot(tab.id, p, `Pressed ${p.key}${on ? `, the focus is now on ${on.desc}` : ''}.`, ctx, !on);
   },
 
   async scroll(p, ctx) {
@@ -470,9 +482,12 @@ const commands = {
           if (!readable(settings, urlOf(t))) throw new Error(`the tab is on ${siteOf(urlOf(t))}, which is not allowed yet`);
           const c = await page(tab.id, 'check', p);
           met = c.met;
-          if (!met && c.frames && p.state !== 'hidden') {
+          if (p.state === 'hidden' ? met && c.frames : !met && c.frames) {
+            const hidden = p.state === 'hidden'; // then in no frame may it be left
             for (const f of await childFrames(tab.id, siteOf(urlOf(t)))) {
-              if (f.own || readable(settings, f.url)) met ||= (await page(tab.id, 'check', p, f.frameId).catch(() => null))?.met || false;
+              if (!f.own && !readable(settings, f.url)) continue;
+              const there = (await page(tab.id, 'check', p, f.frameId).catch(() => null))?.met ?? hidden;
+              met = hidden ? met && there : met || there;
             }
           }
         } catch (e) {
@@ -484,10 +499,10 @@ const commands = {
       if (met) return out(`There after ${Date.now() - start} ms${p.url ? `: ${describe(t, settings)}` : '.'}`);
       await sleep(80);
     }
-    const what = [p.selector && `selector ${JSON.stringify(p.selector)}`, p.text && `text ${JSON.stringify(p.text)}`, p.url && `url containing ${JSON.stringify(p.url)}`, p.idle && 'the network']
+    const what = [p.selector && `selector ${JSON.stringify(p.selector)}`, p.text && `text ${JSON.stringify(p.text)}`, p.url && `an address with ${JSON.stringify(p.url)}`, p.idle && 'the network to rest']
       .filter(Boolean)
       .join(' and ');
-    throw new Error(`Timed out after ${limit} ms waiting for ${what} to be ${p.state === 'hidden' ? 'hidden' : p.idle && !p.text && !p.selector ? 'idle' : 'visible'}.${lastErr ? ' Last error: ' + lastErr : ''}`);
+    throw new Error(`Timed out after ${limit} ms waiting for ${what}${p.selector || p.text ? ` to be ${p.state === 'hidden' ? 'hidden' : 'visible'}` : ''}.${lastErr ? ' Last error: ' + lastErr : ''}`);
   },
 
   async screenshot(p, ctx) {
@@ -684,7 +699,7 @@ const commands = {
       try {
         if (!hasTarget(f)) throw new Error('no target');
         const r = await fillOne(tab, ctx, f);
-        done.push(named(r) + (r.kind === 'select' ? ` = ${JSON.stringify(r.now)}` : ''));
+        done.push(named(r) + (/^(select|set)$/.test(r.kind) ? ` = ${JSON.stringify(r.now)}` : ''));
       } catch (e) {
         const head = done.length ? `Filled ${done.length} of ${fields.length}: ${done.join('; ')}.\n` : '';
         throw new Error(`${head}Field ${i + 1} failed: ${e.message}`);
@@ -780,7 +795,8 @@ const commands = {
     try {
       await cdp(tab.id, 'Page.handleJavaScriptDialog', { accept, ...(p.text !== undefined ? { promptText: String(p.text) } : {}) });
     } catch (e) {
-      if (!d) throw new Error('No dialog is open in this tab.');
+      dialogs.delete(tab.id); // answered by somebody else
+      if (!d || /no dialog/i.test(e.message)) throw new Error('No dialog is open in this tab.');
       throw e;
     }
     dialogs.delete(tab.id);
@@ -907,7 +923,8 @@ commands.act = async function act(p, ctx) {
   const tabId = p.tab ?? ctx.session.selected;
   const allowed = ctx.tabId !== null; // some step got as far as an allowed tab
   const reading = READS.test(r.last) && !r.failed;
-  if (tabId !== null && dialogs.has(Number(tabId))) parts.push(dialogNote(dialogs.get(Number(tabId))));
+  const note = tabId !== null && dialogs.has(Number(tabId)) ? dialogNote(dialogs.get(Number(tabId))) : '';
+  if (note) parts.push(...(r.text.includes(note) ? [] : [note]));
   else if (tabId !== null && allowed && p.snapshot !== false && !reading && !ctx.session.paused) parts.push(await look(Number(tabId), ctx, true));
   else if (ctx.tabId !== null && !reading) {
     // Nobody looks at the page, but a request of the last step may still fail.

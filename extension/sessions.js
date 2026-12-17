@@ -184,7 +184,9 @@ export function takePopups(session) {
 chrome.webNavigation.onCreatedNavigationTarget.addListener(async ({ sourceTabId, tabId }) => {
   await load();
   const session = ownerOf(sourceTabId) || [...sessions.values()].find((s) => s.selected === sourceTabId);
-  if (!session || session.tabs.has(tabId) || !atWork.has(session.id)) return;
+  // Some pages open it a moment after the click: in the agent's own tab that is still its doing.
+  const now = !!session && atWork.has(session.id);
+  if (!session || session.tabs.has(tabId) || !(now || (session.tabs.has(sourceTabId) && Date.now() - session.lastSeen < 10_000))) return;
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab) return;
   const before = front.get(tab.windowId)?.find((id) => id !== tab.id);
@@ -193,7 +195,7 @@ chrome.webNavigation.onCreatedNavigationTarget.addListener(async ({ sourceTabId,
     chrome.tabs.update(before, { active: true }).catch(() => {});
   }
   session.tabs.add(tab.id);
-  if (session.selected === sourceTabId) session.selected = tab.id;
+  if (now && session.selected === sourceTabId) session.selected = tab.id;
   popups.set(session.id, [...(popups.get(session.id) || []), tab.id]);
   if (session.groupId !== null) chrome.tabs.group({ tabIds: [tab.id], groupId: session.groupId }).catch(() => {});
   chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});

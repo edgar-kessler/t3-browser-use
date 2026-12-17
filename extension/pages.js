@@ -114,13 +114,15 @@ export async function childFrames(tabId, pageSite) {
   const found = await Promise.all(
     all.filter((f) => f.frameId !== 0).slice(0, 40).map(async ({ frameId }) => ({ frameId, result: await inFrame(tabId, frameId, { func: about }) })),
   );
-  return found
+  const frames = found
     .filter((f) => f.result && f.result.w >= 40 && f.result.h >= 24)
     .sort((a, b) => b.result.w * b.result.h - a.result.w * a.result.h)
     .map((f) => {
       const site = siteOf(f.result.url);
       return { frameId: f.frameId, url: f.result.url, doc: f.result.doc, site, own: site === null || site === pageSite };
     });
+  frames.silent = found.some((f) => !f.result); // one did not answer: it may have what we look for
+  return frames;
 }
 
 /** Where a frame's top left corner is in the window. */
@@ -172,8 +174,9 @@ export async function onTarget(tab, ctx, fn, a, need = 'full') {
         if (out.x !== undefined || out.box) {
           await sleep(60); // the pages around it may still be scrolling it into view
           const at = await placeOf(tabId, f.frameId);
-          if (out.x !== undefined) Object.assign(out, { x: out.x + at.x, y: out.y + at.y });
-          if (out.box) out.box = { ...out.box, x: out.box.x + at.x, y: out.box.y + at.y };
+          const placed = (o) => ({ ...o, x: o.x * at.k + at.x, y: o.y * at.k + at.y, ...Object.fromEntries(['w', 'h', 'width', 'height'].filter((s) => s in o).map((s) => [s, o[s] * at.k])) });
+          if (out.x !== undefined) Object.assign(out, placed(out));
+          if (out.box) out.box = placed(out.box);
         }
         return { ...out, frameId: f.frameId };
       } catch (e) {
@@ -181,7 +184,7 @@ export async function onTarget(tab, ctx, fn, a, need = 'full') {
       }
     }
     // (A few tries in any case: on a busy computer one alone can take the whole time.)
-    if (stale || (Date.now() > end && tries > 4)) {
+    if ((stale && !frames.silent) || (Date.now() > end && tries > 4)) {
       const closed = [...new Set(frames.filter((f) => !f.own && !readable(settings, f.url)).map((f) => f.site))];
       if (closed.length && !stale) problem.message += ` (Not searched: frames of ${closed.slice(0, 4).join(', ')}, which the user has not allowed.)`;
       throw problem;
@@ -218,7 +221,11 @@ export async function readPage(tab, ctx, p) {
     }
     const open = frames.filter((f) => may(f, settings) || void closed.add(f.site));
     const limit = Math.min(p.limit || 60, open.length > 4 ? 20 : 60);
-    const read = await Promise.all(open.slice(0, 20).map((f) => page(tab.id, 'snapshot', { ...p, limit }, f.frameId).catch(() => null)));
+    const started = Date.now();
+    const readFrame = (f) => page(tab.id, 'snapshot', { ...p, limit }, f.frameId);
+    // A frame may load its page just now: then it answers the second time.
+    const again = (f) => (Date.now() - started < 3000 ? sleep(200).then(() => readFrame(f)) : null);
+    const read = await Promise.all(open.slice(0, 20).map((f) => readFrame(f).catch(() => again(f)).catch(() => null)));
     for (const [i, c] of read.entries()) {
       const f = open[i];
       if (!c) parts.push(`(frame ${f.site || 'without address'} did not answer)`);

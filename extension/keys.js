@@ -23,6 +23,7 @@ export function parseKey(spec) {
     modifiers |= bit;
   }
   let k = parts[parts.length - 1];
+  if (!modifiers && /^[A-Z]$/.test(k)) modifiers = MODS.shift; // "A" alone is meant as the capital
   if (k.length > 1) k = ALIASES[k.toLowerCase()] || k;
   let def;
   if (KEYS[k]) {

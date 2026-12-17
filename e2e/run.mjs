@@ -129,6 +129,13 @@ let spin=0;function burn(){const end=Date.now()+300;while(Date.now()<end)for(let
 customElements.define('x-closed',class extends HTMLElement{constructor(){super();this.attachShadow({mode:'closed'}).innerHTML='<button onclick="this.textContent=\\'Shadow clicked\\'">In the shadow</button>'}});
 </script></body></html>`;
 const INNER = `<!doctype html><title>Inner</title><label>Card number <input id="card"></label><button onclick="this.textContent='Paid '+card.value">Pay</button>`;
+const MORE = `<!doctype html><title>More</title><h1>More</h1><label>Day <input id="day" type="date"></label><label>Level <input id="level" type="range"></label>
+<button onclick="msg.textContent='Stored for Mira'">Store</button><p id="msg">idle</p><div style="cursor:pointer" onclick="msg.textContent='Row opened'"><span>Row one</span></div>
+<button onclick="setTimeout(()=>window.open('/two.html?later'),400)">Open later</button><input id="key" aria-label="Key"><button>After key</button>
+<div style="position:relative"><label><input type="checkbox"> Terms</label><div id="cover" style="position:absolute;inset:0"></div></div>
+<div style="zoom:1.25"><iframe src="/spot.html" style="width:300px;height:200px;border:9px solid;padding:11px;transform:scale(.7)"></iframe></div>
+<button onclick="alert('Stop here')">Alert</button>`;
+const SPOT = `<!doctype html><title>Spot</title><p>Still there</p><button style="position:absolute;left:100px;top:90px;width:20px;height:16px;overflow:hidden;font-size:9px" onclick="document.title='x';this.textContent='hit'">Dot</button>`;
 const SHOP = `<!doctype html><title>Shop</title><h1>Shop</h1><button id="buy" onclick="this.textContent='Bought'">Buy now</button>`;
 const sitePort = await freePort();
 const site = createServer((req, res) => {
@@ -151,6 +158,8 @@ const site = createServer((req, res) => {
   }
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
   if (req.url.startsWith('/inner')) return res.end(INNER);
+  if (req.url.startsWith('/more')) return res.end(MORE);
+  if (req.url.startsWith('/spot')) return res.end(SPOT);
   if (req.url.startsWith('/lab')) return res.end(LAB.replaceAll('__PORT__', String(sitePort)));
   if (host.endsWith('.test')) return res.end(SHOP.replaceAll('Shop', `Shop at ${host}`));
   res.end(req.url.startsWith('/two') ? TWO : req.url.startsWith('/tools') ? TOOLS : req.url.startsWith('/user') ? USER : PAGE.replaceAll('__PORT__', String(sitePort)));
@@ -617,7 +626,7 @@ const took = Date.now();
 r = await raw('act', { steps: [
   { click: 'Reject all', optional: true }, { click: 'Accept cookies' }, { fill: { Email: 'mira@example.com', Plan: 'Team', Newsletter: true } }, { click: 'Save' }, { wait: 'Saved' },
 ] });
-check(!r.error && r.text.includes('Saved mira@example.com Team true') === false && /5\. There after/.test(r.text), `act: five steps in one call (${Date.now() - took} ms)`, r.text);
+check(!r.error && r.text.includes('+ text "Saved mira@example.com Team true"') && /5\. There after/.test(r.text), `act: five steps in one call (${Date.now() - took} ms)`, r.text);
 check(/1\. Skipped \(optional\)/.test(r.text), 'act: an optional step may fail', r.text);
 check(r.text.includes('- gone:') && /~ \S+ textbox "Email" value="mira@example.com"/.test(r.text) && !/Load more/.test(r.text), 'act: the answer shows what changed and nothing else', r.text);
 r = await raw('evaluate', { script: 'return document.getElementById("done").textContent' });
@@ -629,7 +638,7 @@ check(r.error && /2\. click failed: No visible element/.test(r.text) && r.text.i
 r = await raw('act', { steps: [{ tap: 'b1' }] });
 check(r.error && r.text.includes('Verbs: click'), 'act names the verbs when one is unknown', r.text);
 r = await raw('act', { steps: [{ click: 'In the shadow' }] });
-check(!r.error && r.text.includes('Shadow clicked'), 'a click inside a closed shadow root', r.text);
+check(!r.error && r.text.includes('Shadow clicked') && !r.text.includes('covered'), 'a click inside a closed shadow root', r.text);
 r = await raw('act', { steps: [{ type: 'Card number', value: '4242' }, { click: 'Pay' }] });
 check(!r.error && r.text.includes('button "Paid 4242"'), 'typing and clicking inside a frame', r.text);
 r = await raw('evaluate', { script: 'const r = map.getBoundingClientRect(); map.scrollIntoView({block: "center"}); const q = map.getBoundingClientRect(); return [q.left, q.top]' });
@@ -711,6 +720,36 @@ r = await raw('debug', { what: 'nothing' });
 check(r.error, 'debug refuses what it does not know', r.text);
 r = await raw('act', { steps: [{ wait: 'idle' }, { snapshot: 'css=#nope' }] });
 check(r.error && r.text.includes('No element matches area'), 'act: waits for the network to rest; a failing read says why', r.text);
+// What a first round of testers stumbled over.
+r = await raw('open', { url: `${base}/more.html`, here: true });
+check(!r.error && r.text.includes('clickable "Row one"'), 'a plain element with the hand as mouse pointer is listed', r.text);
+r = await raw('act', { steps: [{ fill: { Day: '2026-12-31', Level: 80 } }, { click: 'Store' }] });
+check(!r.error && r.text.includes('"2026-12-31"') && r.text.includes('= "80"') && r.text.includes('+ text "Stored for Mira"'), 'date and slider get their value; new text on the page is reported', r.text);
+r = await raw('act', { steps: [{ type: '#day', value: '31.12.2026' }] });
+check(r.error && r.text.includes('a value like 2026-12-31'), 'a date in the wrong form is refused with an example', r.text);
+r = await raw('act', { steps: [{ fill: { Terms: true } }] });
+check(r.error && r.text.includes('covers it'), 'a covered checkbox is not reported as filled', r.text);
+r = await raw('act', { steps: [{ click: 'Dot' }] });
+check(!r.error && r.text.includes('button "hit"'), 'a click in a frame that is scaled and zoomed lands', r.text);
+r = await raw('act', { steps: [{ wait: { text: 'Still there', state: 'hidden', timeout_ms: 600 } }] });
+check(r.error && r.text.includes('to be hidden'), 'waiting for something to go away looks into frames', r.text);
+r = await raw('act', { steps: [{ type: '#key', value: '' }, { press: 'A' }, { press: 'Tab' }] });
+check(!r.error && r.text.includes('the focus is now on button "After key"') && r.text.includes('value="A"'), 'a capital letter, and where Tab leads', r.text);
+r = await raw('act', { steps: [{ navigate: `${base}/two.html` }, { navigate: 'back' }] });
+check(!r.error && r.text.includes('# More'), 'going back shows the page again', r.text);
+r = await raw('act', { steps: [{ click: 'Open later' }] });
+await sleep(1200);
+r = { text: r.text + (await raw('act', { steps: [{ scroll: 'top' }] })).text };
+const laterTab = Number(r.text.match(/The page opened tab (\d+)[^:]*: Second page/)?.[1]);
+check(!!laterTab && (await frontTab()) === front, "a tab the page opens a moment later is the agent's too", r.text);
+await raw('tabs', { close: laterTab });
+await raw('tabs', { select: labTab });
+r = await raw('act', { steps: [{ click: 'Alert' }] });
+const before = Date.now();
+r = await raw('snapshot');
+check(r.error && r.text.includes('An alert dialog is open') && Date.now() - before < 3000, 'with a dialog open every call says so at once', r.text);
+r = await raw('act', { steps: [{ dialog: true }] });
+check(!r.error, 'and the dialog can be answered', r.text);
 await tool('navigate', { url: `${base}/tools.html` });
 
 // ---------------------------------------------------------------- a second chat
