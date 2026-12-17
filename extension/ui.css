@@ -7,13 +7,13 @@
   --primary: oklch(0.488 0.217 264);
   --primary-foreground: #ffffff;
   --muted: #fafafa;
-  --muted-foreground: #71717a;
+  --muted-foreground: #696972;
   --accent: #f4f4f5;
   --border: #e4e4e7;
   --input: #d4d4d8;
   --success: #10b981;
   --warning: #f59e0b;
-  --destructive: #ef4444;
+  --destructive: #dc2626;
   --warning-surface: #fffbeb;
   --warning-border: #fde68a;
   --radius: 8px;
@@ -124,12 +124,12 @@ button, select, input { font: inherit; color: inherit; }
 /* Not while the page fills in its first state. */
 .ready .seg::before { transition: transform 0.26s cubic-bezier(0.3, 0.8, 0.2, 1), opacity 0.15s ease; }
 .seg button {
-  height: 28px; min-width: 0; padding: 0 6px; border: 0; border-radius: 7px; background: transparent;
+  min-height: 28px; min-width: 0; padding: 0 6px; border: 0; border-radius: 7px; background: transparent;
   font-size: 12.5px; font-weight: 500; color: var(--muted-foreground); cursor: pointer;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color 0.15s ease;
 }
 .seg button:hover, .seg button[aria-pressed="true"] { color: var(--foreground); }
-.seg.sm button { height: 24px; font-size: 12px; padding: 0 6px; }
+.seg.sm button { min-height: 24px; font-size: 12px; padding: 0 6px; }
 /* Access levels carry a small light: what is chosen shows in colour. */
 .seg.levels button::before {
   content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; vertical-align: 1px;
@@ -144,8 +144,9 @@ button, select, input { font: inherit; color: inherit; }
 }
 
 input[type="text"], input[type="number"], input[type="password"], select {
-  height: 30px; padding: 0 10px; border: 1px solid var(--input); border-radius: var(--radius); background-color: var(--card); min-width: 0;
+  min-height: 30px; padding: 0 10px; border: 1px solid var(--input); border-radius: var(--radius); background-color: var(--card); min-width: 0;
 }
+::placeholder { color: var(--muted-foreground); opacity: 1; }
 /* Our own arrow, at the same distance from the edge as the text on the other side. */
 select {
   appearance: none; -webkit-appearance: none; padding-right: 30px; cursor: pointer;
@@ -163,11 +164,13 @@ body.popup { width: 380px; padding: 14px; display: grid; gap: 14px; }
 .popup header { display: flex; align-items: center; gap: 9px; }
 .popup header img { width: 20px; height: 20px; border-radius: 5px; }
 .popup section { display: grid; gap: 7px; }
-.popup footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.popup footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.popup footer #settings { margin-left: auto; }
 .agent { display: flex; align-items: center; gap: 8px; padding: 8px 0; }
 .agent .btn { flex: none; }
+.agent .dot { align-self: flex-start; margin-top: 6px; } /* next to the name */
 .agent + .agent { border-top: 1px solid var(--border); }
-.agents { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 2px 10px; }
+.agents { max-height: 250px; overflow-y: auto; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 2px 10px; }
 .banner { background: var(--warning-surface); border: 1px solid var(--warning-border); border-radius: var(--radius); padding: 7px 10px; color: var(--foreground); }
 
 /* ---------------------------------------------------------------- options */
@@ -185,3 +188,10 @@ body.options { padding: 32px 20px 64px; }
 .rule { display: flex; align-items: center; gap: 8px; padding: 7px 0; }
 .rule + .rule { border-top: 1px solid var(--border); }
 .rule .seg { width: 252px; flex: none; }
+@media (max-width: 520px) {
+  .rule { flex-wrap: wrap; }
+  .rule > .grow { flex-basis: 100%; }
+  .rule .seg { flex: 1; width: auto; }
+  .options .card > .row { flex-wrap: wrap; }
+  .options .card > .row > input.grow { flex-basis: 100%; }
+}

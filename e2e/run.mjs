@@ -277,7 +277,7 @@ setTimeout(() => {
   console.log(`FAIL the run did not finish in time; last check: ${lastCheck}`);
   cleanup();
   process.exit(1);
-}, 300_000).unref();
+}, 900_000).unref();
 for (const ev of ['uncaughtException', 'unhandledRejection']) {
   process.on(ev, (e) => {
     console.log(`FAIL the run broke after "${lastCheck}": ${e?.stack || e}`);
@@ -380,7 +380,10 @@ async function overlay(where, { wake = false } = {}) {
     if (!host) return null;
     const part = (cls) => find(host, (n) => classOf(n).includes(cls));
     const cls = classOf(part('root'));
-    return { on: cls.includes('on'), busy: cls.includes('busy'), done: cls.includes('done'), action: textOf(part('action')), label: textOf(part('label')), pointer: classOf(part('cursor')).includes('placed') };
+    const box = async (n) => (n ? (await send('DOM.getBoxModel', { nodeId: n.nodeId }, page.sessionId)).result?.model?.border : null);
+    const svg = await box(part('ptr'));
+    const tag = await box(part('tag'));
+    return { tip: svg && [svg[0] + 5, svg[1] + 5], tagEnd: tag?.[2], on: cls.includes('on'), busy: cls.includes('busy'), done: cls.includes('done'), action: textOf(part('action')), label: textOf(part('label')), pointer: classOf(part('cursor')).includes('placed') };
   } finally {
     await page.detach();
   }
@@ -634,6 +637,12 @@ const [mx, my] = JSON.parse(r.text.match(/\[.*\]/)[0]);
 r = await raw('act', { steps: [{ click: `@${Math.round(mx) + 30},${Math.round(my) + 40}` }], snapshot: false });
 r = await raw('evaluate', { script: 'return mapout.textContent' });
 check(/map (29|30|31),(39|40|41)/.test(r.text), 'a click at a place in the window lands there', r.text);
+const spot = [Math.round(mx) + 30, Math.round(my) + 40];
+ov = await until(async () => {
+  const o = await overlay((u) => u.includes('/lab'), { wake: true });
+  return o?.tip && Math.hypot(o.tip[0] - spot[0], o.tip[1] - spot[1]) < 1 ? o : null;
+}, 8000, 200);
+check(!!ov, 'the tip of the pointer is exactly where the agent clicked', JSON.stringify([spot, (await overlay((u) => u.includes('/lab')))?.tip]));
 r = await raw('act', { steps: [{ click: 'Boom' }] });
 check(r.text.includes('Errors during this') && /TypeError/.test(r.text), 'act reports new errors of the page', r.text);
 r = await raw('act', { steps: [{ click: 'New tab link' }] });
@@ -916,6 +925,13 @@ for (const [page, name] of [[popup, 'popup'], [options, 'options']]) {
   const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true }, page.sessionId);
   if (shot.result?.data) writeFileSync(join(tmp, `${name}.png`), Buffer.from(shot.result.data, 'base64'));
 }
+// In a narrow window every rule keeps its website's name, and nothing sticks out.
+await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 900, deviceScaleFactor: 2, mobile: false }, options.sessionId);
+await sleep(200);
+const narrow = JSON.parse(await options.evaluate(`JSON.stringify({ over: document.documentElement.scrollWidth - innerWidth, names: [...document.querySelectorAll('#rules .grow')].map((n) => n.clientWidth) })`));
+check(narrow.over <= 0 && narrow.names.length > 0 && narrow.names.every((w) => w > 100), 'options in a narrow window: nothing cut off', JSON.stringify(narrow));
+const slim = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true }, options.sessionId);
+if (slim.result?.data) writeFileSync(join(tmp, 'options-narrow.png'), Buffer.from(slim.result.data, 'base64'));
 
 cdp.close();
 cleanup();

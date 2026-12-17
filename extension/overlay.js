@@ -58,7 +58,7 @@
     .on .cursor.placed { opacity: 1; }
     .on.done .cursor.placed, .done .box.show { opacity: 0; }
     .ptr {
-      position: absolute; left: -3.6px; top: -3.6px; width: 28px; height: 28px; transform-origin: 3.6px 3.6px;
+      position: absolute; left: -5px; top: -5px; width: 28px; height: 28px; transform-origin: 5px 5px; /* the tip of KITE */
       filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.32)) drop-shadow(0 5px 9px rgba(0, 0, 0, 0.18));
       transition: transform 0.14s ease;
     }
@@ -72,6 +72,9 @@
       border-radius: 4px 10px 10px 10px; box-shadow: 0 0 0 1.5px #fff, 0 1px 2px rgba(0, 0, 0, 0.3), 0 5px 12px rgba(0, 0, 0, 0.16);
       transform-origin: 0 0; transition: opacity 0.25s ease, transform 0.3s var(--ease);
     }
+    /* Near the right or lower edge the name goes to the other side. */
+    .cursor.left .tag { left: auto; right: 4px; border-radius: 10px 4px 10px 10px; transform-origin: 100% 0; }
+    .cursor.up .tag { top: auto; bottom: 8px; }
     .cursor.quiet .tag { opacity: 0; transform: translate(-3px, -3px) scale(0.9); }
     .ring, .dot { position: absolute; left: 0; top: 0; border-radius: 50%; opacity: 0; }
     .ring { width: 46px; height: 46px; margin: -23px 0 0 -23px; border: 2px solid var(--blue); animation: ring 0.55s cubic-bezier(0.2, 0.7, 0.3, 1) forwards; }
@@ -89,6 +92,8 @@
     }
     .on .pill { opacity: 1; transform: translateX(-50%); }
     .busy .pill { pointer-events: none; }
+    /* The agent works where the pill sits: it makes room. */
+    .high .pill { bottom: auto; top: 16px; }
     .mark { width: 20px; height: 20px; flex: none; border-radius: 6px; background: var(--tone); display: grid; place-items: center; transition: background 0.35s ease; animation: glow 1.8s ease-in-out infinite; }
     .mark svg { grid-area: 1 / 1; width: 15px; height: 15px; margin: 1px 0 0 1px; transition: opacity 0.2s ease, transform 0.3s var(--ease); }
     .mark .tick { width: 12px; height: 12px; margin: 0; opacity: 0; transform: scale(0.5); }
@@ -99,7 +104,7 @@
     .done .pill { padding-right: 14px; }
     .label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
     /* Room for the usual two or three words, so that the pill keeps its width from step to step. */
-    .action { color: #a3a3a3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 86px; flex: 0 2 auto; }
+    .action { color: #a3a3a3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 64px; flex: 0 2 auto; }
     .done .action { min-width: 0; color: #f5f5f5; }
     .action:empty { display: none; }
     .action::before { content: "·"; margin-right: 8px; color: #525252; }
@@ -196,7 +201,7 @@
       hide();
     });
     el.pill = div('pill', div('mark', pointer(false), tick()), el.label, el.action, el.stop);
-    root = div('root', el.frame, el.box, el.cursor, el.pill);
+    root = div('root', el.frame, el.box, el.pill, el.cursor);
     shadow.append(style, root);
     // The highlight belongs to a place on the page: it goes when the page moves under it.
     addEventListener('scroll', () => el.box.classList.remove('show'), { capture: true, passive: true });
@@ -290,6 +295,9 @@
     el.cursor.classList.add('placed');
     el.cursor.classList.remove('quiet');
     el.cursor.classList.toggle('held', !!hold);
+    el.cursor.classList.toggle('left', to.x > innerWidth - 215);
+    el.cursor.classList.toggle('up', to.y > innerHeight - 48);
+    root.classList.toggle('high', to.y > innerHeight - 78 && Math.abs(to.x - innerWidth / 2) < el.pill.offsetWidth / 2 + 30);
     if (ms) {
       const mine = el.cursor.animate(arc(from, to), { duration: ms, easing: 'cubic-bezier(0.45, 0, 0.15, 1)' });
       flight = mine;
