@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use t3_browser_use::broker::Broker;
-use t3_browser_use::config::{Config, EXTENSION_IDS, HOST_NAME};
+#[cfg(unix)]
+use t3_browser_use::config::HOST_NAME;
+use t3_browser_use::config::{Config, EXTENSION_IDS};
 
 const BIN: &str = env!("CARGO_BIN_EXE_t3-browser-use");
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";

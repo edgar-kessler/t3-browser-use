@@ -50,4 +50,8 @@ jobs:
         run: |
           path=$(npx --yes @puppeteer/browsers install chrome@stable --path "$RUNNER_TEMP/chrome" | awk '{print $2}')
           echo "path=$path" >> "$GITHUB_OUTPUT"
+      - name: Let Chrome use its sandbox
+        # Ubuntu 24.04 keeps programs outside the system folders from the user namespaces
+        # Chrome's sandbox is built on.
+        run: echo 0 | sudo tee /proc/sys/kernel/apparmor_restrict_unprivileged_userns
       - run: node e2e/run.mjs --chrome "${{ steps.chrome.outputs.path }}"

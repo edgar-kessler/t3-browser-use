@@ -200,8 +200,11 @@ const browser = spawn(
     '--host-resolver-rules=MAP *.test 127.0.0.1',
     `${base}/user.html`,
   ],
-  { stdio: 'ignore' },
+  { stdio: ['ignore', 'ignore', 'pipe'] },
 );
+// What Chrome says while starting, in case it does not come up.
+let browserSaid = '';
+browser.stderr.on('data', (d) => (browserSaid = (browserSaid + d).slice(-4000)));
 const cleanup = () => {
   browser.kill();
   for (const c of clients) c.proc.kill();
@@ -230,7 +233,7 @@ for (let i = 0; i < 300 && !devtools; i++) {
     devtools = `ws://127.0.0.1:${port}${path}`;
   }
 }
-if (!devtools) throw new Error('Chrome did not report a DevTools port');
+if (!devtools) throw new Error(`Chrome did not report a DevTools port. Chrome said:\n${browserSaid || '(nothing)'}`);
 
 const cdp = new WebSocket(devtools);
 await new Promise((r) => (cdp.onopen = r));
