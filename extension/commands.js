@@ -7,7 +7,7 @@
 // one call.
 
 import { readable, requireAccess } from './access.js';
-import { cdp, cleanUrl, dialogNote, dialogs, guardDialog, networkIdle, problemsSince, sleep, tryCdp, waitEvent } from './cdp.js';
+import { busySince, cdp, cleanUrl, dialogNote, dialogs, guardDialog, networkIdle, problemsSince, sleep, tryCdp, valueText, waitEvent } from './cdp.js';
 import { consoleText, emulateText, inspectText, markedNode, mockText, networkText, profileText, requestText, storageText, vitalsText } from './debug.js';
 import { alive, done, idle, indicate, step, veil } from './indicator.js';
 import { pressKey } from './keys.js';
@@ -510,6 +510,7 @@ const commands = {
         const now = await page(tab.id, 'metrics'); // finding it has scrolled the page
         clip = { x: r.x + now.scrollX, y: r.y + now.scrollY, width: Math.max(1, r.width), height: Math.max(1, Math.min(r.height, 8000)), scale };
         what = r.desc;
+        if (r.height > 8000) note = ` (cut at 8000 of ${Math.round(r.height)} px)`;
       } else if (p.full_page) {
         const lm = await cdp(tab.id, 'Page.getLayoutMetrics');
         const size = lm.cssContentSize || lm.contentSize;
@@ -560,15 +561,15 @@ const commands = {
 
   async evaluate(p, ctx) {
     const tab = await use(p, ctx, 'full');
-    const g = await guardDialog(tab.id, () =>
-      cdp(tab.id, 'Runtime.evaluate', {
-        expression: `(async () => {\n${p.script}\n})()`,
-        awaitPromise: true,
-        returnByValue: true,
-        userGesture: true,
-        replMode: false,
-      }),
-    );
+    // A lone expression is meant as its value: nobody has to think of `return`.
+    const lone = `(async () => (\n${String(p.script).replace(/[\s;]+$/, '')}\n))()`;
+    const { exceptionDetails: body } = await cdp(tab.id, 'Runtime.compileScript', { expression: lone, sourceURL: '', persistScript: false });
+    const limit = Math.max(1000, ctx.timeoutMs - 3000);
+    const g = await Promise.race([
+      guardDialog(tab.id, () => cdp(tab.id, 'Runtime.evaluate', { expression: body ? `(async () => {\n${p.script}\n})()` : lone, awaitPromise: true, userGesture: true })),
+      sleep(limit).then(() => null),
+    ]);
+    if (!g) throw new Error(`The script did not finish within ${Math.round(limit / 1000)} s (a promise that never resolves?). It may still be running.`);
     if (g.dialog) return plain(`The script opened a dialog. ${dialogNote(g.dialog)}`);
     const r = g.result;
     if (r.exceptionDetails) {
@@ -576,7 +577,7 @@ const commands = {
       throw new Error(d.exception?.description || d.text || 'Exception in evaluate');
     }
     const v = r.result;
-    let text = v.type === 'undefined' ? 'undefined' : 'value' in v ? JSON.stringify(v.value) : v.unserializableValue || v.description;
+    let text = v.type === 'undefined' ? 'undefined' : v.type === 'object' && v.objectId ? await valueText(tab.id, v.objectId) : 'value' in v ? JSON.stringify(v.value) : v.unserializableValue || v.description;
     const max = Math.max(200, Number(p.max_chars) || 12_000);
     if (text && text.length > max) text = text.slice(0, max) + `\n… (${text.length - max} more characters; return less, or raise max_chars)`;
     return out(text ?? 'undefined');
@@ -825,6 +826,23 @@ const commands = {
   },
 };
 
+const NUMBERS = ['tab', 'limit', 'max_chars', 'last', 'ms', 'timeout_ms', 'width', 'height', 'cpu', 'status', 'id', 'scale'];
+const TEXTS = ['area', 'search', 'filter', 'url', 'selector', 'text', 'script'];
+const CHOICES = { mode: ['interactive', 'text'], level: ['all', 'log', 'info', 'debug', 'warn', 'error'], state: ['visible', 'hidden'], button: ['left', 'right', 'middle'] };
+
+/** Say what is wrong with an argument, instead of an answer that only looks right. */
+function checkArgs(p) {
+  for (const [k, v] of Object.entries(p)) {
+    if (v === undefined || v === null) continue;
+    if (NUMBERS.includes(k) && (typeof v === 'boolean' || v === '' || !Number.isFinite(Number(v)))) throw new Error(`${k} must be a number, not ${JSON.stringify(v)}.`);
+    if (NUMBERS.includes(k)) p[k] = Number(v);
+    if (TEXTS.includes(k) && typeof v === 'object') throw new Error(`${k} must be text, not ${JSON.stringify(v).slice(0, 80)}.`);
+    if (TEXTS.includes(k)) p[k] = String(v);
+    if (Object.hasOwn(CHOICES, k) && !CHOICES[k].includes(v)) throw new Error(`${k} must be one of ${CHOICES[k].join(', ')}, not ${JSON.stringify(v)}.`);
+  }
+  return p;
+}
+
 /** `target` as agents write it → ref, selector, text_match or at. */
 function aimed({ target, ...p }) {
   return target === undefined ? p : { ...p, ...aim(target) };
@@ -857,7 +875,7 @@ async function runSteps(p, ctx) {
       ctx.timeoutMs = end - Date.now() + 2000;
       ctx.action = actionText(step.method);
       ctx.batch = true;
-      const r = await commands[step.method]({ tab: p.tab, ...aimed(step.args) }, ctx);
+      const r = await commands[step.method](checkArgs({ tab: p.tab, ...aimed(step.args) }), ctx);
       if (r.image) images.push({ data: r.image, mimeType: r.mimeType });
       if (r.images) images.push(...r.images);
       say(i, r.text);
@@ -891,6 +909,11 @@ commands.act = async function act(p, ctx) {
   const reading = READS.test(r.last) && !r.failed;
   if (tabId !== null && dialogs.has(Number(tabId))) parts.push(dialogNote(dialogs.get(Number(tabId))));
   else if (tabId !== null && allowed && p.snapshot !== false && !reading && !ctx.session.paused) parts.push(await look(Number(tabId), ctx, true));
+  else if (ctx.tabId !== null && !reading) {
+    // Nobody looks at the page, but a request of the last step may still fail.
+    await sleep(60);
+    for (const end = Date.now() + 1500; busySince(ctx.tabId, started) && Date.now() < end; ) await sleep(40);
+  }
   if (ctx.tabId !== null) {
     const bad = problemsSince(ctx.tabId, started);
     if (bad.length) parts.push(`Errors during this: ${bad.slice(0, 4).join(' | ')}${bad.length > 4 ? ` and ${bad.length - 4} more` : ''}`);
@@ -915,7 +938,7 @@ export async function run(method, params, timeoutMs) {
   step(session, 1);
   working(session, 1);
   try {
-    return await fn(aimed(p), ctx);
+    return await fn(checkArgs(aimed(p)), ctx);
   } finally {
     step(session, -1);
     working(session, -1);

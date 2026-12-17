@@ -13,6 +13,10 @@ Code, Codex, Cursor and others).
 
 > An independent open source project. Not affiliated with T3 Code or its makers.
 
+[![One call fills in a whole form; nine calls become two](docs/film-en.webp)](https://github.com/edgar-kessler/t3-browser-use/releases/latest/download/t3-browser-use-en.mp4)
+
+[The whole film](https://github.com/edgar-kessler/t3-browser-use/releases/latest/download/t3-browser-use-en.mp4) (27 seconds, with sound; a made-up shop)
+
 ## What you get
 
 - **Your real browser.** No second profile, no embedded browser, no logging in again.
@@ -136,9 +140,9 @@ The same checkout form, filled in and sent, on both versions: 9 calls and 6,700 
 
 | `debug` | Answer |
 | --- | --- |
-| `console`, `network`, `request` | Messages; numbered requests; one request with headers and bodies (keys and cookies hidden) |
+| `console`, `network`, `request` | Messages with their objects; numbered requests; one request with headers and bodies (keys and cookies hidden) |
 | `vitals`, `profile` | LCP, CLS, long tasks, slowest requests; which functions take the time |
-| `inspect` | Box, computed CSS, the rules behind it, listeners |
+| `inspect` | Box, computed CSS, the rules behind it (with their media queries), listeners; also in frames |
 | `emulate` | Phone size, dark mode, reduced motion, offline or slow network, slow CPU |
 | `mock` | Answer or block requests yourself, to test errors |
 | `storage`, `downloads`, `status` | Names of cookies and storage keys; files; the connection |
@@ -206,6 +210,11 @@ touches your own browser. Chrome for Testing:
 
 Layout: `server/` (Rust: MCP server, broker, native messaging host, setup), `extension/`
 (Manifest V3, plain JavaScript, no build step), `e2e/`, `docs/`.
+
+## Credits
+
+Music in the film: "Baryon" by [Grumplefunk](https://freemusicarchive.org/music/grumplefunk/single/baryon/),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), shortened and mixed with sound effects.
 
 ## License
 

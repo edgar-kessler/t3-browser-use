@@ -8,8 +8,11 @@ const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ?
 const cut = (s, max) => (s.length > max ? `${s.slice(0, max)}… (${s.length - max} more characters)` : s);
 const count = (p, fallback) => Math.max(1, Number(p.last) || fallback);
 
+const earlier = (list, last) => (list.length > last ? `(${list.length - last} earlier; last shows more)\n` : '');
+
 export async function consoleText(tabId, p) {
   const level = p.level || 'all';
+  const last = count(p, 30);
   const search = String(p.filter || '').toLowerCase();
   const list = (await consoleLogs(tabId)).filter(
     (e) => (level === 'all' || e.level === level || (level === 'warn' && e.level === 'error')) && (!search || e.text.toLowerCase().includes(search)),
@@ -23,28 +26,38 @@ export async function consoleText(tabId, p) {
     else lines.push({ text, n: 1 });
   }
   if (!lines.length) return `No console messages${level !== 'all' ? ` at level ${level}` : ''} in tab ${tabId}.`;
-  return lines.slice(-count(p, 30)).map((l) => l.text + (l.n > 1 ? ` ×${l.n}` : '')).join('\n');
+  return earlier(lines, last) + lines.slice(-last).map((l) => l.text + (l.n > 1 ? ` ×${l.n}` : '')).join('\n');
 }
 
 export async function networkText(tabId, p) {
   let list = await networkRequests(tabId);
-  if (p.filter) list = list.filter((r) => r.url.toLowerCase().includes(String(p.filter).toLowerCase()));
+  if (p.filter) list = list.filter((r) => cleanUrl(r.url).toLowerCase().includes(String(p.filter).toLowerCase()));
   if (p.failed) list = list.filter((r) => r.failed || r.status >= 400);
-  list = list.slice(-count(p, 30));
+  const last = count(p, 30);
+  const before = earlier(list, last);
+  list = list.slice(-last);
   if (!list.length) {
     return `No requests${p.filter || p.failed ? ' matching' : ''} recorded in tab ${tabId}. Requests are recorded from the first action on the tab; navigate to "reload" to see the page load.`;
   }
-  return list
+  return before + list
     .map((r) => {
       const ms = r.end && r.start ? ` ${Math.round((r.end - r.start) * 1000)} ms` : '';
-      return `${r.n} ${r.method || 'GET'} ${r.failed ? `FAILED ${r.failed}` : r.status ?? 'pending'} ${cleanUrl(r.url)}  (${r.type || '?'}${r.size ? ` ${kb(r.size)}` : ''}${ms}${r.cached ? ', cache' : ''})`;
+      return `${r.n} ${r.method || 'GET'} ${r.failed ? `FAILED ${r.failed}` : r.status ?? 'pending'} ${cleanUrl(r.url)}  (${r.type || '?'}${r.size ? ` ${kb(r.size)}` : ''}${ms}${r.cached ? ', cache' : ''})${r.hops ? `  redirected: ${r.hops.join(' → ')}` : ''}`;
     })
     .join('\n');
 }
 
 // Signed-in sessions stay in the browser: their keys are not shown.
 const SECRET = /^(cookie|set-cookie|authorization|proxy-authorization|x-api-key|x-auth-token|x-csrf-token|x-xsrf-token)$/i;
-const DULL = /^(sec-|accept|user-agent|upgrade-insecure|priority|referer|connection|date|server|vary|via|alt-svc|nel|report-to|x-powered-by|strict-transport|:)/i;
+const SECRET_KEY = /token|secret|session|passw|auth|api.?key|signature|^(key|sig|code|state|sid|pwd|jwt)$/i;
+/** An address with its query, but without what looks like a key to something. */
+function readableUrl(u) {
+  if (!URL.canParse(u) || !/^https?:/.test(u)) return cleanUrl(u);
+  const url = new URL(u);
+  const q = [...url.searchParams].map(([k, v]) => `${k}=${SECRET_KEY.test(k) || v.length > 60 ? '…' : v}`).join('&');
+  return `${url.origin}${url.pathname}${q ? `?${q}` : ''}`;
+}
+const DULL = /^(sec-|keep-alive|transfer-encoding|accept|user-agent|upgrade-insecure|priority|referer|connection|date|server|vary|via|alt-svc|nel|report-to|x-powered-by|strict-transport|:)/i;
 function headerLines(h) {
   return Object.entries(h || {})
     .filter(([k]) => !DULL.test(k))
@@ -56,9 +69,10 @@ export async function requestText(tabId, p) {
   const r = (await networkRequests(tabId)).find((x) => x.n === Number(p.id));
   if (!r) throw new Error(`No request ${p.id ?? ''} in tab ${tabId}. debug what="network" lists them with their numbers.`);
   const max = Math.max(200, Number(p.max_chars) || 4000);
-  const parts = [`${r.method} ${r.url}`, `${r.failed ? `FAILED ${r.failed}` : `status ${r.status ?? 'pending'}`} ${r.mime || ''}${r.by ? `, started by ${cleanUrl(r.by)}` : ''}`];
+  const parts = [`${r.method} ${readableUrl(r.url)}`, `${r.failed ? `FAILED ${r.failed}` : `status ${r.status ?? 'pending'}`} ${r.mime || ''}${r.by ? `, started by ${cleanUrl(r.by)}` : ''}`];
   const sent = headerLines(r.sent);
   const got = headerLines(r.got);
+  if (r.hops) parts.push(`redirected: ${r.hops.join(' → ')}`);
   if (sent) parts.push('request headers:', sent);
   if (r.body) parts.push('request body:', cut(r.body, max));
   if (got) parts.push('response headers:', got);
@@ -206,9 +220,9 @@ export async function inspectText(tabId, m, props) {
     values.set('margin', four('margin-*')).set('padding', four('padding-*'));
     values.set('border', `${four('border-*-width')} ${side('border-top-style')} ${side('border-top-color')}`);
     const wanted = props?.length ? props.map(String) : PROPS;
-    const computed = wanted.filter((n) => props?.length || !PLAIN.test(values.get(n) ?? '')).map((n) => `${n}: ${cut(values.get(n) ?? '(unknown)', 120)}`);
+    const computed = wanted.filter((n) => props?.length || n === 'display' || !PLAIN.test(values.get(n) ?? '')).map((n) => `${n}: ${cut(values.get(n) ?? '(unknown)', 120)}`);
     const matched = await cdp(tabId, 'CSS.getMatchedStylesForNode', { nodeId });
-    const text = (style) => style.cssProperties.filter((c) => c.value && !c.implicit && !c.disabled && c.text !== undefined).map((c) => `${c.name}: ${c.value}${c.important ? ' !important' : ''}`).join('; ');
+    const text = (style) => style.cssProperties.filter((c) => c.value && !c.implicit && !c.disabled && c.text !== undefined).map((c) => `${c.name}: ${c.value}`).join('; ');
     const rules = (matched.matchedCSSRules || [])
       .filter((r) => r.rule.origin === 'regular')
       .reverse()
@@ -216,14 +230,15 @@ export async function inspectText(tabId, m, props) {
       .map(({ rule }) => {
         const url = sheets.get(rule.styleSheetId);
         const where = `${url ? url.split(/[?#]/)[0].split('/').pop() : 'inline'}:${(rule.selectorList.selectors[0]?.range?.startLine ?? 0) + 1}`;
-        return `  ${cut(rule.selectorList.text, 120)} { ${cut(text(rule.style), 400)} }  ${where}`;
+        const when = [...(rule.media || []).map((m) => `@media ${m.text}`), ...(rule.containerQueries || []).map((m) => `@container ${m.text}`), ...(rule.supports || []).map((m) => `@supports ${m.text}`)];
+        return `  ${when.map((w) => `${w} `).join('')}${cut(rule.selectorList.text, 120)} { ${cut(text(rule.style), 400)} }  ${where}`;
       });
     const own = matched.inlineStyle ? text(matched.inlineStyle) : '';
     const { object } = await cdp(tabId, 'DOM.resolveNode', { nodeId });
     const { listeners } = await cdp(tabId, 'DOMDebugger.getEventListeners', { objectId: object.objectId });
     return [
       `${m.ref} ${m.tag.replace(/ data-t3bu-upload="[^"]*"/, '')}`,
-      `box ${m.w}×${m.h} at ${m.x},${m.y}`,
+      `box ${m.w}×${m.h} at ${m.x},${m.y}${m.hidden ? ' (not visible)' : ''}`,
       `computed: ${computed.join('; ')}`,
       ...(own ? [`style attribute: ${own}`] : []),
       ...(rules.length ? ['rules, strongest first:', ...rules] : []),
@@ -264,9 +279,10 @@ export async function emulateText(tabId, p) {
   const keys = ['width', 'height', 'mobile', 'dark', 'reduced_motion', 'network', 'cpu'];
   const want = Object.fromEntries(keys.filter((k) => p[k] !== undefined && p[k] !== null).map((k) => [k, p[k]]));
   if (want.network && !NETWORK_SPEEDS.includes(want.network)) throw new Error(`Unknown network ${JSON.stringify(want.network)}: ${NETWORK_SPEEDS.join(', ')}.`);
-  await setUp(tabId, (s) => (s.emulate = want));
+  // One thing after the other adds up; without arguments all of it ends.
+  const { emulate } = await setUp(tabId, (s) => (s.emulate = Object.keys(want).length ? { ...s.emulate, ...want } : {}));
   await sleep(100);
-  const list = Object.entries(want).map(([k, v]) => `${k} ${v}`);
+  const list = Object.entries(emulate).map(([k, v]) => `${k} ${v}`);
   return list.length ? `Emulating ${list.join(', ')} in tab ${tabId}. Call emulate without anything to end it.` : `Emulation ended in tab ${tabId}.`;
 }
 

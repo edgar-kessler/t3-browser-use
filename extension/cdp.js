@@ -217,12 +217,74 @@ function pushLog(tabId, entry) {
   logs.set(tabId, list);
 }
 
+// An object as the console shows it at first glance: {a: 1, list: Array(3)}.
+function previewText(p) {
+  if (p.subtype && !/^(array|typedarray|map|set)$/.test(p.subtype)) return p.description || p.subtype;
+  const value = (x) => (x.valuePreview ? previewText(x.valuePreview) : x.type === 'string' ? JSON.stringify(x.value) : x.value ?? x.description ?? x.type);
+  const list = p.subtype === 'array';
+  const items = (p.entries || []).map((e) => (e.key ? `${previewText(e.key)} => ` : '') + previewText(e.value));
+  if (!p.entries) for (const x of p.properties || []) items.push(list && /^\d+$/.test(x.name) ? value(x) : `${x.name}: ${value(x)}`);
+  if (p.overflow) items.push('…');
+  if (!p.entries && !p.properties?.length && p.type !== 'object') return p.type === 'string' ? JSON.stringify(p.description) : p.description || p.type;
+  return list ? `[${items.join(', ')}]` : `${/^Object$/.test(p.description || 'Object') ? '' : `${p.description} `}{${items.join(', ')}}`;
+}
+
 function remoteText(o) {
   if (!o) return '';
   if (o.type === 'string') return o.value;
   if ('value' in o) return JSON.stringify(o.value);
   if (o.unserializableValue) return o.unserializableValue;
+  if (o.preview) return previewText(o.preview);
   return o.description || o.className || o.type;
+}
+
+/** The arguments of a console call as one text; %s, %d, %o are filled in and %c (colours) is dropped. */
+function logText(args, texts = args.map(remoteText)) {
+  if (args[0]?.type !== 'string') return texts.join(' ');
+  let i = 1;
+  const first = texts[0].replace(/%([sdifoOc%])/g, (m, k) => {
+    if (k === '%') return '%';
+    if (i >= texts.length) return m;
+    return k === 'c' ? (i++, '') : texts[i++];
+  });
+  return [first, ...texts.slice(i)].join(' ');
+}
+
+// Runs in the page on any value: JSON, with words for what JSON has none for (elements, errors,
+// maps, circles). A page is full of huge objects, so it stops after many values.
+function toText() {
+  const stack = [];
+  let left = 20_000;
+  const convert = (v) => {
+    if (v.nodeType && v.nodeName) return (v.outerHTML || v.textContent || v.nodeName).slice(0, stack.length ? 200 : 1e6);
+    if (v instanceof Error) return v.stack || String(v);
+    if (v instanceof RegExp) return String(v);
+    if (v instanceof Map || v instanceof Set) return [...v];
+    if (v === window || v instanceof Promise || v instanceof WeakMap) return Object.prototype.toString.call(v);
+    if (typeof v.item === 'function' && typeof v.length === 'number') return Array.from(v);
+    return v;
+  };
+  try {
+    return JSON.stringify(this, function (k, v) {
+      if (typeof v === 'bigint') return `${v}n`;
+      if (typeof v === 'symbol') return String(v);
+      if (!v || typeof v !== 'object') return v;
+      while (stack.length && stack[stack.length - 1].out !== this) stack.pop();
+      if (stack.some((s) => s.v === v)) return '(circular)';
+      if (--left < 0) return '…';
+      const out = convert(v);
+      if (typeof out === 'object') stack.push({ v, out });
+      return out;
+    });
+  } catch {
+    return String(this);
+  }
+}
+
+/** A value in the page, as text. */
+export async function valueText(tabId, objectId) {
+  const r = await cdp(tabId, 'Runtime.callFunctionOn', { objectId, functionDeclaration: toText.toString(), returnByValue: true });
+  return r.result?.value;
 }
 
 /** Console messages of a tab (attaches, so that they are recorded from now on). */
@@ -230,8 +292,18 @@ export async function consoleLogs(tabId) {
   await attach(tabId);
   touch(tabId);
   await sleep(50); // let the replayed messages arrive
-  return logs.get(tabId) || [];
+  const list = logs.get(tabId) || [];
+  // Messages from before we looked come without a preview of their objects.
+  await Promise.all(
+    list.slice(-100).filter((e) => e.args).map(async (e) => {
+      const { args } = e;
+      delete e.args;
+      e.text = logText(args, await Promise.all(args.map(async (o) => (bare(o) && (await valueText(tabId, o.objectId).catch(() => null))) || remoteText(o))));
+    }),
+  );
+  return list;
 }
+const bare = (o) => o.type === 'object' && o.objectId && !o.preview && o.subtype !== 'error';
 
 /** Requests of a tab since the agent first touched it. */
 export async function networkRequests(tabId) {
@@ -290,7 +362,9 @@ chrome.debugger.onEvent.addListener((src, method, p) => {
   } else if (method === 'Page.javascriptDialogClosed') {
     dialogs.delete(tabId);
   } else if (method === 'Network.requestWillBeSent') {
+    const was = p.redirectResponse && requests.get(tabId)?.get(p.requestId);
     noteRequest(tabId, p.requestId, {
+      hops: was ? [...(was.hops || []), `${p.redirectResponse.status} ${cleanUrl(was.url)}`] : undefined,
       method: p.request?.method, url: p.request?.url, type: p.type, start: p.timestamp, end: undefined, done: 0,
       sent: p.request?.headers, body: p.request?.postData?.slice(0, 20_000), by: p.initiator?.url || p.initiator?.stack?.callFrames?.[0]?.url,
     });
@@ -305,8 +379,9 @@ chrome.debugger.onEvent.addListener((src, method, p) => {
   } else if (method === 'Runtime.consoleAPICalled') {
     const where = p.stackTrace?.callFrames?.[0];
     pushLog(tabId, {
-      level: p.type === 'warning' ? 'warn' : p.type,
-      text: (p.args || []).map(remoteText).join(' '),
+      level: p.type === 'warning' ? 'warn' : p.type === 'assert' ? 'error' : p.type,
+      text: (p.type === 'assert' ? 'Assertion failed: ' : '') + logText(p.args || []),
+      args: p.type !== 'assert' && p.args?.some(bare) ? p.args : undefined,
       at: where ? `${where.url}:${where.lineNumber + 1}` : '',
       ts: p.timestamp,
     });

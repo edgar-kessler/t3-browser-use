@@ -219,7 +219,7 @@
     } catch (e) {
       return { error: `Invalid CSS selector ${quote(area)}: ${e.message}` };
     }
-    if (!root) return { error: `No element matches area ${quote(area)}.` };
+    if (!root) return { error: `No element matches area ${quote(area)}.`, missing: true };
     return { root };
   }
 
@@ -290,8 +290,8 @@
 
   function snapshot(a) {
     const mode = a.mode === 'text' ? 'text' : 'interactive';
-    const { root, error } = scopeRoot(a.area);
-    if (error) return { ok: false, error };
+    const { root, error, missing } = scopeRoot(a.area);
+    if (error) return { ok: false, error, missing };
     const search = (a.search || '').toLowerCase();
     const key = `${mode}|${a.area || ''}|${search}|${a.urls ? 'urls' : ''}`;
     let lines;
@@ -311,7 +311,7 @@
     if (d.changes && !d.lines.length) body = 'No changes.';
     else if (mode === 'text') {
       const max = Math.max(200, Number(a.max_chars) || 6000);
-      body = d.lines.join('\n');
+      body = d.lines.join('\n') || (search ? `Nothing matches ${quote(a.search)}.` : 'No text.');
       if (body.length > max) body = body.slice(0, max) + `\n… (${body.length - max} more characters; narrow with area or search)`;
     } else {
       const limit = Math.max(1, Number(a.limit) || 200);
@@ -393,8 +393,15 @@
     return list.slice(0, 6).map((el) => `${refOf(el)} ${describe(el)}`).join('; ');
   }
 
+  const given = (a) => a.ref || a.selector || a.text_match || a.at;
+
   function find(a) {
     if (a.ref) return byRef(a.ref);
+    if (a.at) {
+      let el = document.elementFromPoint(a.at.x, a.at.y);
+      for (let inner; (inner = el?.shadowRoot?.elementFromPoint(a.at.x, a.at.y)) && inner !== el; ) el = inner;
+      return el ? { el } : { error: `Nothing is at ${a.at.x},${a.at.y} (the window is ${innerWidth}×${innerHeight}).` };
+    }
     if (a.selector) {
       let list;
       try {
@@ -404,6 +411,7 @@
         return { error: `Invalid CSS selector ${quote(a.selector)}: ${e.message}` };
       }
       const vis = list.filter(visible);
+      if (!vis.length && list.length && a.hidden) return { el: list[0] };
       if (!vis.length) return { error: list.length ? `${quote(a.selector)} matches ${list.length} element(s), none visible.` : `No element matches ${quote(a.selector)}.`, missing: true };
       if (vis.length > 1) return { error: `${quote(a.selector)} matches ${vis.length} visible elements: ${candidates(vis)}. Use a ref or a more specific selector.` };
       return { el: vis[0] };
@@ -489,7 +497,7 @@
   // Focus the field and select its content (replace), or put the cursor at the end (append).
   function focusField(a) {
     let el;
-    if (a.ref || a.selector || a.text_match) {
+    if (given(a)) {
       const f = find(a);
       if (f.error) return { ok: false, error: f.error, missing: f.missing };
       el = f.el;
@@ -609,7 +617,7 @@
   }
 
   function scroll(a) {
-    if (a.ref || a.selector || a.text_match) {
+    if (given(a)) {
       return withTarget(a, (el) => {
         el.scrollIntoView({ block: 'center', behavior: 'instant' });
         return { ok: true, text: `Scrolled ${describe(el)} into view.` };
@@ -675,7 +683,7 @@
   // Where the files go: a file field (set directly) or a button whose file chooser is answered.
   // Without a target, the page's only file field (often invisible behind a button).
   function fileTarget(a) {
-    if (!(a.ref || a.selector || a.text_match)) {
+    if (!given(a)) {
       const list = fileInputs();
       if (list.length === 1) return { ok: true, kind: 'input', token: markFile(list[0]), desc: describe(list[0]), multiple: list[0].multiple };
       if (!list.length) return { ok: false, error: 'The page has no file field. Give the upload button or drop zone as target (method drop for drop zones).' };
@@ -703,10 +711,10 @@
 
   // Mark an element, so that the debugger can find it (CSS rules, listeners).
   function mark(a) {
-    return withTarget(a, (el) => {
+    return withTarget({ ...a, hidden: true }, (el) => {
       const r = el.getBoundingClientRect();
       const tag = el.cloneNode(false).outerHTML.replace(/<\/[^>]+>$/, '');
-      return { ok: true, token: markFile(el), ref: refOf(el), desc: describe(el), tag: clean(tag, 300), x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+      return { ok: true, token: markFile(el), ref: refOf(el), desc: describe(el), tag: clean(tag, 300), hidden: !visible(el), x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
     });
   }
 
@@ -745,7 +753,7 @@
   // Paste files as with ⌘V: into the target or into the focused element.
   function pasteFiles(a) {
     let el;
-    if (a.ref || a.selector || a.text_match) {
+    if (given(a)) {
       const f = find(a);
       if (f.error) return { ok: false, error: f.error };
       el = f.el;

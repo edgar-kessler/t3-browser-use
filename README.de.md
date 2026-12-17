@@ -13,6 +13,10 @@ Code, Codex, Cursor und andere).
 
 > Ein unabhängiges Open-Source-Projekt. Keine Verbindung zu T3 Code oder dessen Machern.
 
+[![Ein Aufruf füllt ein ganzes Formular aus; aus neun Aufrufen werden zwei](docs/film-de.webp)](https://github.com/edgar-kessler/t3-browser-use/releases/latest/download/t3-browser-use-de.mp4)
+
+[Der ganze Film](https://github.com/edgar-kessler/t3-browser-use/releases/latest/download/t3-browser-use-de.mp4) (27 Sekunden, mit Ton; der Shop ist erfunden)
+
 ## Was du bekommst
 
 - **Dein echter Browser.** Kein zweites Profil, kein eingebauter Browser, kein neues Anmelden.
@@ -107,6 +111,11 @@ Dasselbe Bestellformular, ausgefüllt und abgeschickt: mit 0.1 neun Aufrufe und 
 ```
 
 Danach die Erweiterung in `chrome://extensions` und den MCP-Eintrag in deinem Agenten entfernen.
+
+## Dank
+
+Musik im Film: „Baryon“ von [Grumplefunk](https://freemusicarchive.org/music/grumplefunk/single/baryon/),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), gekürzt und mit Geräuschen gemischt.
 
 ## Lizenz
 

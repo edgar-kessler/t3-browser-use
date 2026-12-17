@@ -42,7 +42,7 @@ their target, so a `wait` is only needed for slower things.
 | Did the request go out, what came back? | `debug network` (`filter`, `failed`), then `request` with its `id` |
 | Why does it look like that? | `debug inspect` with `target` (and `props`) |
 | Why is it slow? | `debug vitals` with `reload`, `debug profile` with `steps` |
-| Phone, dark, offline? | `debug emulate`; without arguments ends it |
+| Phone, dark, offline? | `debug emulate`; settings add up, without arguments all of it ends |
 | What if the server fails? | `debug mock` with `url`, `status`, `body`; without `url` ends it |
 
 ## Permissions

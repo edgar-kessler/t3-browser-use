@@ -118,7 +118,7 @@ pub fn definitions() -> Vec<Value> {
         tool(
             "evaluate",
             "Evaluate JavaScript",
-            "Run the body of an async function in the page; `return` JSON. Best way to pull out structured data.",
+            "Run an expression, or the body of an async function with `return`, in the page. Best way to pull out structured data.",
             json!({"script": s, "max_chars": i, "tab": i}),
             &["script"],
             false,
@@ -396,6 +396,9 @@ impl<B: Backend> Server<B> {
         let Some(def) = defs.iter().find(|d| d["name"] == name) else {
             return Err((INVALID_PARAMS, format!("Unknown tool: {name}")));
         };
+        if name == "tabs" && ["select", "close", "show"].iter().filter(|k| args.get(**k).is_some_and(|v| !v.is_null())).count() > 1 {
+            return Ok(tool_error("tabs does one thing per call: select, close or show."));
+        }
         // Check required fields here: saves the way to the extension.
         for req in def["inputSchema"]["required"].as_array().into_iter().flatten() {
             let key = req.as_str().unwrap_or("");
@@ -423,7 +426,8 @@ impl<B: Backend> Server<B> {
         }
         let save = match args.get("path").and_then(Value::as_str) {
             Some(p) if command == "screenshot" => {
-                let known = p.rsplit_once('.').is_some_and(|(_, e)| ["png", "jpg", "jpeg", "webp"].contains(&e.to_ascii_lowercase().as_str()));
+                let known =
+                    p.rsplit_once('.').is_some_and(|(_, e)| ["png", "jpg", "jpeg", "webp"].contains(&e.to_ascii_lowercase().as_str()));
                 if !std::path::Path::new(p).is_absolute() || !known {
                     return Ok(tool_error("`path` must be an absolute path ending in .png, .jpg or .webp."));
                 }

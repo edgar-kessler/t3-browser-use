@@ -192,7 +192,20 @@ export async function onTarget(tab, ctx, fn, a, need = 'full') {
 
 /** The page as text, its frames included. `limit` caps the lines. */
 export async function readPage(tab, ctx, p) {
-  const s = await page(tab.id, 'snapshot', p);
+  const may = (f, settings) => f.own || readable(settings, f.url);
+  let s;
+  try {
+    s = await page(tab.id, 'snapshot', p);
+  } catch (e) {
+    // The area may be in a frame (a ref of a frame looks like one of an earlier page here).
+    if (!p.area || /Invalid CSS/.test(e.message)) throw e;
+    const settings = await loadSettings();
+    for (const f of await childFrames(tab.id, ctx.site)) {
+      const c = may(f, settings) && (await page(tab.id, 'snapshot', p, f.frameId).catch(() => null));
+      if (c) return { text: `-- frame ${f.site || 'without address'} --\n${c.body}`, url: f.url };
+    }
+    throw e;
+  }
   const parts = [s.head, s.body].filter(Boolean);
   if (s.frames && !p.area) {
     const settings = await loadSettings();
@@ -203,15 +216,15 @@ export async function readPage(tab, ctx, p) {
       await sleep(120);
       frames = await childFrames(tab.id, ctx.site);
     }
-    for (const f of frames.slice(0, 8)) {
-      if (!f.own && !readable(settings, f.url)) {
-        closed.add(f.site);
-        continue;
-      }
-      const c = await page(tab.id, 'snapshot', { ...p, limit: Math.min(p.limit || 60, 60) }, f.frameId).catch(() => null);
+    const open = frames.filter((f) => may(f, settings) || void closed.add(f.site));
+    const limit = Math.min(p.limit || 60, open.length > 4 ? 20 : 60);
+    const read = await Promise.all(open.slice(0, 20).map((f) => page(tab.id, 'snapshot', { ...p, limit }, f.frameId).catch(() => null)));
+    for (const [i, c] of read.entries()) {
+      const f = open[i];
       if (!c) parts.push(`(frame ${f.site || 'without address'} did not answer)`);
       else if (c.count) parts.push(`-- frame ${f.site || 'without address'} --\n${c.body}`);
     }
+    if (open.length > 20) parts.push(`(${open.length - 20} smaller frames not read; snapshot with area finds what is in them)`);
     if (closed.size) parts.push(`(frames not read, the user has not allowed them: ${[...closed].slice(0, 5).join(', ')})`);
   }
   return { text: parts.join('\n'), url: s.url };
