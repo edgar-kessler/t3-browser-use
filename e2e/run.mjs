@@ -47,6 +47,7 @@ const check = (cond, what, detail = '') => {
   console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}${!cond && detail ? `\n     ${String(detail).slice(0, 900).replace(/\n/g, '\n     ')}` : ''}`);
   if (!cond) failures++;
 };
+const matchMediaWidth = (text) => Number(text.match(/\[(\d+)/)?.[1]);
 const until = async (fn, ms = 6000, step = 100) => {
   const end = Date.now() + ms;
   for (;;) {
@@ -104,6 +105,30 @@ document.addEventListener('mouseup', (e) => {
 });
 let n = 0; (function tick() { frames.textContent = String(++n); requestAnimationFrame(tick); })();
 </script></body></html>`;
+const LAB = `<!doctype html><html><head><title>Lab</title><style>#styled{color:rgb(1,2,3);padding:4px}.box{color:red;margin:3px}</style></head><body>
+<h1>Lab</h1>
+<div id="cookie"><button onclick="this.parentNode.remove()">Accept cookies</button></div>
+<label>Email <input id="email" type="email"></label><label>Plan <select id="plan"><option>Free</option><option>Team</option></select></label>
+<label><input type="checkbox" id="news"> Newsletter</label>
+<button id="save" disabled onclick="done.textContent='Saved '+email.value+' '+plan.value+' '+news.checked">Save</button><p id="done"></p>
+<button id="late" onclick="setTimeout(()=>{const b=document.createElement('button');b.textContent='Late one';b.onclick=()=>b.textContent='Late clicked';document.body.append(b)},700)">Load more</button>
+<a href="/two.html?popup" target="_blank">New tab link</a>
+<a class="card" href="/two.html"><img width="40" height="40" alt=""></a><a class="card" href="/two.html">Card title</a>
+<button id="api" onclick="fetch('/api/data',{method:'POST',headers:{authorization:'Bearer topsecret','content-type':'application/json'},body:JSON.stringify({q:'mira'})}).then(async r=>apiout.textContent='API '+r.status+' '+(await r.text()))">Call API</button><p id="apiout"></p>
+<button id="boom" onclick="null.x">Boom</button>
+<button id="busy" onclick="burn()">Burn</button>
+<div id="styled" class="box">Styled</div>
+<canvas id="map" width="200" height="100" style="background:#eee" onclick="mapout.textContent='map '+event.offsetX+','+event.offsetY"></canvas><p id="mapout"></p>
+<x-closed></x-closed>
+<iframe id="inner" src="/inner.html" style="width:300px;height:120px;border:5px solid #333;padding:7px"></iframe>
+<iframe id="far" src="http://framed.test:__PORT__/inner.html?far" style="width:300px;height:120px;margin-top:500px"></iframe>
+<script>
+localStorage.setItem('theme','dark'); document.cookie='seen=1';
+email.oninput=()=>setTimeout(()=>save.disabled=false,400);
+function burn(){const end=performance.now()+300;while(performance.now()<end);}
+customElements.define('x-closed',class extends HTMLElement{constructor(){super();this.attachShadow({mode:'closed'}).innerHTML='<button onclick="this.textContent=\\'Shadow clicked\\'">In the shadow</button>'}});
+</script></body></html>`;
+const INNER = `<!doctype html><title>Inner</title><label>Card number <input id="card"></label><button onclick="this.textContent='Paid '+card.value">Pay</button>`;
 const SHOP = `<!doctype html><title>Shop</title><h1>Shop</h1><button id="buy" onclick="this.textContent='Bought'">Buy now</button>`;
 const sitePort = await freePort();
 const site = createServer((req, res) => {
@@ -125,6 +150,8 @@ const site = createServer((req, res) => {
     return res.end();
   }
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  if (req.url.startsWith('/inner')) return res.end(INNER);
+  if (req.url.startsWith('/lab')) return res.end(LAB.replaceAll('__PORT__', String(sitePort)));
   if (host.endsWith('.test')) return res.end(SHOP.replaceAll('Shop', `Shop at ${host}`));
   res.end(req.url.startsWith('/two') ? TWO : req.url.startsWith('/tools') ? TOOLS : req.url.startsWith('/user') ? USER : PAGE.replaceAll('__PORT__', String(sitePort)));
 });
@@ -158,7 +185,7 @@ function mcpClient(label, env = baseEnv, fixed = true) {
       waiting.set(id, res);
       proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     });
-  const tool = async (name, a = {}) => {
+  const raw = async (name, a = {}) => {
     const r = await rpc('tools/call', { name, arguments: a });
     const res = r.result || {};
     const text = (res.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
@@ -166,7 +193,38 @@ function mcpClient(label, env = baseEnv, fixed = true) {
     if (show) console.log(`\n── [${label}] ${name} ${JSON.stringify(a)}${res.isError ? ' (error)' : ''}\n${text}${image ? `\n[image ${image.data.length} B base64]` : ''}`);
     return { error: !!res.isError || !!r.error, text: text || r.error?.message || '', image };
   };
-  return { proc, rpc, tool };
+  const tool = (name, a = {}) => raw(...asAgent(name, a));
+  return { proc, rpc, raw, tool };
+}
+// Most checks name what they do (click, type, wait_for …); this puts it the way agents do.
+const aimAt = (a, prefix = '') => a[`${prefix}ref`] ?? (a[`${prefix}selector`] ? `css=${a[`${prefix}selector`]}` : a[`${prefix}text_match`] ? `text=${a[`${prefix}text_match`]}` : undefined);
+function asAgent(name, a) {
+  const { ref, selector, text_match, to_ref, to_selector, to_text_match, snapshot = false, tab, ...rest } = a;
+  const target = aimAt(a) ?? true;
+  const act = (step) => ['act', { steps: [step], snapshot, ...(tab ? { tab } : {}) }];
+  switch (name) {
+    case 'open': return ['open', { snapshot, ...rest }];
+    case 'navigate': return act({ navigate: a.url ?? a.to });
+    case 'click': return act({ click: target, ...rest });
+    case 'type': return act({ type: target, ...rest });
+    case 'hover': return act({ hover: target });
+    case 'scroll': return act({ scroll: a.to ?? target });
+    case 'press_key': return act({ press: a.key });
+    case 'select_option': return act({ select: target, option: a.option });
+    case 'fill_form': return act({ fill: a.fields.map((f) => ({ target: aimAt(f), value: f.value ?? f.option })) });
+    case 'drag': return act({ drag: target, to: aimAt(a, 'to_') });
+    case 'upload_file': return act({ upload: target, ...rest });
+    case 'wait_for': return act({ wait: { ...a } });
+    case 'handle_dialog': return act({ dialog: a.accept ?? true, ...(a.text ? { text: a.text } : {}) });
+    case 'screenshot': return ['screenshot', { ...(target === true ? {} : { target }), ...rest }];
+    case 'console_logs': return ['debug', { what: 'console', ...a }];
+    case 'network_requests': return ['debug', { what: 'network', ...a }];
+    case 'downloads': return ['debug', { what: 'downloads' }];
+    case 'status': return ['debug', { what: 'status' }];
+    case 'show_tab': return ['tabs', { show: a.tab }];
+    case 'close_tab': return ['tabs', { close: a.tab }];
+    default: return [name, a];
+  }
 }
 const a = mcpClient('Chat A');
 await a.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } });
@@ -367,8 +425,8 @@ r = await tool('snapshot');
 check(!r.error && r.text.includes('<untrusted-page-content') && /textbox "Name/.test(r.text) && r.text.includes('# Order'), 'snapshot: frame, fields, heading', r.text);
 check(!r.text.includes('T3 Browser Use'), 'the indicator is not part of the snapshot', r.text);
 const ref = (re) => (r.text.match(re) || [])[1];
-const nameRef = ref(/([a-z0-9]+\.\d+) textbox "Name/);
-const goRef = ref(/([a-z0-9]+\.\d+) button "Send"/);
+const nameRef = ref(/([a-z]+\d+) textbox "Name/);
+const goRef = ref(/([a-z]+\d+) button "Send"/);
 check(!!nameRef && !!goRef, 'refs found', r.text);
 
 r = await tool('type', { ref: nameRef, value: 'Mira Lange' });
@@ -393,7 +451,7 @@ r = await tool('press_key', { key: 'Backspace' });
 r = await tool('evaluate', { script: 'return document.getElementById("name").value' });
 check(!r.error && r.text.includes('""'), 'press_key Meta+A, Backspace empties the field', r.text);
 r = await tool('evaluate', { script: 'await new Promise(r => setTimeout(r, 50)); return {n: 1 + 1, t: document.title}' });
-check(!r.error && r.text.includes('"n": 2'), 'evaluate (async, JSON)', r.text);
+check(!r.error && r.text.includes('"n":2'), 'evaluate (async, JSON)', r.text);
 r = await tool('evaluate', { script: 'throw new Error("on purpose")' });
 check(r.error && r.text.includes('on purpose'), 'evaluate reports errors', r.text);
 r = await tool('evaluate', { script: 'return [document.visibilityState, document.hasFocus()].join(",")' });
@@ -415,18 +473,20 @@ check(!r.error && /now at [1-9]/.test(r.text), 'scroll bottom', r.text);
 r = await tool('snapshot', { delta: true });
 check(!r.error && r.text.includes('No changes'), 'scrolling alone is no change for a delta snapshot', r.text);
 r = await tool('snapshot');
-check(r.text.includes('textbox "Name"') && r.text.includes('(offscreen)'), 'a full snapshot says what is out of view', r.text);
+check(r.text.includes('textbox "Name"') && !r.text.includes('/two.html'), 'a full snapshot leaves link addresses out', r.text);
+r = await a.raw('snapshot', { urls: true, search: 'second' });
+check(r.text.includes('/two.html'), 'unless they are asked for', r.text);
 r = await tool('scroll', { text_match: 'Send' });
 check(!r.error, 'scroll to element', r.text);
 const shotStart = Date.now();
 r = await tool('screenshot');
-check(!r.error && r.image?.data?.startsWith('iVBOR'), `screenshot of a background tab (PNG, ${Date.now() - shotStart} ms)`, r.text);
-if (r.image) writeFileSync(join(tmp, 'shot.png'), Buffer.from(r.image.data, 'base64'));
+check(!r.error && r.image?.data?.startsWith('UklGR'), `screenshot of a background tab (WebP, ${Date.now() - shotStart} ms)`, r.text);
+if (r.image) writeFileSync(join(tmp, 'shot.webp'), Buffer.from(r.image.data, 'base64'));
 check((await frontTab()) === front, 'screenshot does not bring the tab to the front', await frontTab());
 r = await tool('screenshot', { selector: '#go' });
-check(!r.error && r.image?.data?.startsWith('iVBOR'), 'screenshot of one element', r.text);
+check(!r.error && r.image?.data?.startsWith('UklGR'), 'screenshot of one element', r.text);
 r = await tool('screenshot', { full_page: true });
-check(!r.error && r.image?.data?.startsWith('iVBOR') && r.text.includes('full page'), 'screenshot of the full page', r.text);
+check(!r.error && r.image?.data?.startsWith('UklGR') && r.text.includes('full page'), 'screenshot of the full page', r.text);
 r = await tool('click', { text_match: 'To the second page' });
 // The new page has the indicator before the agent does anything there.
 ov = await until(async () => {
@@ -475,11 +535,11 @@ r = await tool('fill_form', { fields: [{ selector: '#first', value: 'B' }, { sel
 check(r.error && r.text.includes('Filled 1 of 2') && r.text.includes('Field 2 failed'), 'fill_form stops at the first failure', r.text);
 // Checkboxes a page hides behind its own drawing: still listed, and clicked where the user would.
 r = await tool('snapshot', { area: '#sizes' });
-const s9 = (r.text.match(/([a-z0-9]+\.\d+) checkbox "Size 9"/) || [])[1];
-const s10 = (r.text.match(/([a-z0-9]+\.\d+) checkbox "Size 10"/) || [])[1];
+const s9 = (r.text.match(/([a-z]+\d+) checkbox "Size 9"/) || [])[1];
+const s10 = (r.text.match(/([a-z]+\d+) checkbox "Size 10"/) || [])[1];
 check(!!s9 && !!s10, 'snapshot lists checkboxes the page hides (one pixel big; transparent on top of its label)', r.text);
 r = await tool('click', { ref: s9, snapshot: true });
-check(!r.error && /\+ \S+ checkbox "Size 9" checked/.test(r.text) && r.text.includes('(changes:') && !r.text.includes('"City"'), 'after a snapshot of one area, the snapshot of a click is still only what changed', r.text);
+check(!r.error && /~ \S+ checkbox "Size 9" checked/.test(r.text) && !r.text.includes('"City"'), 'after a snapshot of one area, the snapshot of a click is still only what changed', r.text);
 r = await tool('wait_for', { text: 'Size 9: true', timeout_ms: 2000 });
 check(!r.error, 'a one-pixel checkbox is ticked through its label', r.text);
 r = await tool('click', { ref: s10 });
@@ -541,6 +601,89 @@ const dl = await until(async () => {
 });
 check(!!dl && dl.text.includes('file.txt') && dl.text.includes(downloadDir), 'downloads: path and state', dl?.text);
 check((await frontTab()) === front, "after all of this the user's page is still in front", await frontTab());
+
+// ---------------------------------------------------------------- many steps in one call, frames, debugging
+
+const raw = a.raw;
+r = await raw('open', { url: `${base}/lab.html` });
+check(!r.error && r.text.includes('button "Accept cookies"') && r.text.includes('Opened tab'), 'open shows the page in the same answer', r.text);
+check(r.text.includes('button "In the shadow"'), 'a closed shadow root is read too', r.text);
+check((r.text.match(/Card title/g) || []).length === 1 && !/link\n/.test(r.text), 'a card linked twice is one line', r.text);
+check(r.text.includes('textbox "Card number"') && r.text.includes('frames not read') && r.text.includes('framed.test'), 'frames: the own one is read, the one of another website is named', r.text);
+const took = Date.now();
+r = await raw('act', { steps: [
+  { click: 'Reject all', optional: true }, { click: 'Accept cookies' }, { fill: { Email: 'mira@example.com', Plan: 'Team', Newsletter: true } }, { click: 'Save' }, { wait: 'Saved' },
+] });
+check(!r.error && r.text.includes('Saved mira@example.com Team true') === false && /5\. There after/.test(r.text), `act: five steps in one call (${Date.now() - took} ms)`, r.text);
+check(/1\. Skipped \(optional\)/.test(r.text), 'act: an optional step may fail', r.text);
+check(r.text.includes('- gone:') && /~ \S+ textbox "Email" value="mira@example.com"/.test(r.text) && !/Load more/.test(r.text), 'act: the answer shows what changed and nothing else', r.text);
+r = await raw('evaluate', { script: 'return document.getElementById("done").textContent' });
+check(r.text.includes('Saved mira@example.com Team true'), 'act: waited for the disabled button, filled field, select and checkbox', r.text);
+r = await raw('act', { steps: [{ click: 'Load more' }, { click: 'Late one' }] });
+check(!r.error && r.text.includes('button "Late clicked"'), 'act: a step waits for its target to appear', r.text);
+r = await raw('act', { steps: [{ press: 'Tab' }, { click: 'Nowhere' }, { click: 'Burn' }] });
+check(r.error && /2\. click failed: No visible element/.test(r.text) && r.text.includes('Not run: the 1 step after it'), 'act stops at the first failure and says what was not run', r.text);
+r = await raw('act', { steps: [{ tap: 'b1' }] });
+check(r.error && r.text.includes('Verbs: click'), 'act names the verbs when one is unknown', r.text);
+r = await raw('act', { steps: [{ click: 'In the shadow' }] });
+check(!r.error && r.text.includes('Shadow clicked'), 'a click inside a closed shadow root', r.text);
+r = await raw('act', { steps: [{ type: 'Card number', value: '4242' }, { click: 'Pay' }] });
+check(!r.error && r.text.includes('button "Paid 4242"'), 'typing and clicking inside a frame', r.text);
+r = await raw('evaluate', { script: 'const r = map.getBoundingClientRect(); map.scrollIntoView({block: "center"}); const q = map.getBoundingClientRect(); return [q.left, q.top]' });
+const [mx, my] = JSON.parse(r.text.match(/\[.*\]/)[0]);
+r = await raw('act', { steps: [{ click: `@${Math.round(mx) + 30},${Math.round(my) + 40}` }], snapshot: false });
+r = await raw('evaluate', { script: 'return mapout.textContent' });
+check(/map (29|30|31),(39|40|41)/.test(r.text), 'a click at a place in the window lands there', r.text);
+r = await raw('act', { steps: [{ click: 'Boom' }] });
+check(r.text.includes('Errors during this') && /TypeError/.test(r.text), 'act reports new errors of the page', r.text);
+r = await raw('act', { steps: [{ click: 'New tab link' }] });
+check(!r.error && /The page opened tab \d+ \(now selected\): Second page/.test(r.text) && r.text.includes('## Second'), 'a link that opens a tab: the agent follows, and sees it', r.text);
+check((await frontTab()) === front, "the user's tab stays in front all the same", await frontTab());
+r = await raw('tabs');
+const labTab = Number(r.text.match(/(\d+)  Lab —/)[1]);
+r = await raw('tabs', { close: Number(r.text.match(/\* (\d+) /)[1]) });
+check(!r.error && r.text.includes(`Now selected: tab ${labTab}`), 'tabs: after closing a tab the agent is back on its last one', r.text);
+r = await raw('tabs', { select: labTab });
+check(!r.error && r.text.includes('Lab'), 'tabs: select', r.text);
+
+r = await raw('act', { steps: [{ click: 'Call API' }, { wait: 'API 200' }], snapshot: false });
+r = await raw('debug', { what: 'network', filter: 'api/data' });
+const reqId = Number(r.text.match(/(\d+) POST 200/)?.[1]);
+check(!!reqId, 'debug network: numbered requests', r.text);
+r = await raw('debug', { what: 'request', id: reqId });
+check(!r.error && r.text.includes('{"q":"mira"}') && r.text.includes('{"ok":true}') && !r.text.includes('topsecret'), 'debug request: both bodies, and no keys', r.text);
+r = await raw('debug', { what: 'mock', url: '*/api/data', status: 503, body: { error: 'down' } });
+r = await raw('act', { steps: [{ click: 'Call API' }, { wait: 'API 503 {"error":"down"}' }] });
+check(!r.error && /Errors during this: POST 503/.test(r.text), 'debug mock: the page gets the made-up answer', r.text);
+r = await raw('debug', { what: 'mock' });
+r = await raw('act', { steps: [{ click: 'Call API' }, { wait: 'API 200' }] });
+check(!r.error, 'debug mock: and the real one again afterwards', r.text);
+r = await raw('debug', { what: 'inspect', target: '#styled' });
+check(!r.error && r.text.includes('color: rgb(1, 2, 3)') && r.text.indexOf('#styled {') < r.text.indexOf('.box {') && r.text.includes('padding: 4px'), 'debug inspect: computed style and rules in order', r.text);
+r = await raw('debug', { what: 'inspect', target: '#save' });
+check(r.text.includes('listeners: click') && !r.text.includes('data-t3bu'), 'debug inspect: listeners', r.text);
+r = await raw('debug', { what: 'storage' });
+check(r.text.includes('seen (') && r.text.includes('theme (4)') && !r.text.includes('dark'), 'debug storage: names without values', r.text);
+r = await raw('debug', { what: 'emulate', width: 390, height: 800, mobile: true, dark: true });
+r = await raw('evaluate', { script: 'return [innerWidth, matchMedia("(prefers-color-scheme: dark)").matches, navigator.maxTouchPoints > 0]' });
+check(/\[\d+,true,true\]/.test(r.text) && matchMediaWidth(r.text) <= 980, 'debug emulate: phone in dark mode', r.text);
+r = await raw('debug', { what: 'emulate' });
+r = await raw('evaluate', { script: 'return [innerWidth, matchMedia("(prefers-color-scheme: dark)").matches]' });
+check(matchMediaWidth(r.text) > 980, 'debug emulate: ended', r.text);
+r = await raw('debug', { what: 'profile', steps: [{ click: 'Burn' }] });
+check(!r.error && /burn  http/.test(r.text), 'debug profile: names the function that takes the time', r.text);
+r = await raw('debug', { what: 'vitals', reload: true });
+check(!r.error && /FCP \d+ ms/.test(r.text) && /requests/.test(r.text), 'debug vitals', r.text);
+const pic = join(tmp, 'saved.png');
+r = await raw('screenshot', { target: '#styled', path: pic });
+check(!r.error && !r.image && readFileSync(pic).subarray(1, 4).toString() === 'PNG', 'screenshot into a file', r.text);
+r = await raw('screenshot', { scale: 0.5 });
+check(!!r.image && r.text.includes('scaled to 0.5'), 'screenshot at half size', r.text);
+r = await raw('debug', { what: 'nothing' });
+check(r.error, 'debug refuses what it does not know', r.text);
+r = await raw('act', { steps: [{ wait: 'idle' }, { snapshot: 'css=#nope' }] });
+check(r.error && r.text.includes('No element matches area'), 'act: waits for the network to rest; a failing read says why', r.text);
+await tool('navigate', { url: `${base}/tools.html` });
 
 // ---------------------------------------------------------------- a second chat
 
@@ -614,10 +757,18 @@ r = await tool('open', { url: `${at('anything.test')}/` });
 check(!r.error && r.text.includes('Shop at anything.test'), '"Allow everything": a new website opens without asking', r.text);
 r = await tool('click', { text_match: 'Buy now' });
 check(!r.error, '"Allow everything": clicking works', r.text);
+r = await raw('open', { url: `${base}/lab.html` });
+check(/-- frame framed\.test --/.test(r.text), 'a frame of another website is read once that website is allowed', r.text);
+const far = r.text.slice(r.text.indexOf('-- frame framed.test'));
+r = await raw('act', { steps: [{ type: far.match(/(\S+) textbox/)[1], value: '1881' }, { click: far.match(/(\S+) button/)[1] }] });
+check(!r.error && r.text.includes('button "Paid 1881"'), 'typing and clicking in a frame of another website (another process)', r.text);
+await tool('close_tab', { tab: Number((await raw('tabs')).text.match(/\* (\d+) /)[1]) });
 r = await tool('open', { url: `${at('blocked.test')}/` });
 check(r.error && r.text.includes('blocked'), '"Allow everything": blocked websites stay blocked', r.text);
 await popup.evaluate(`document.querySelector('#mode [data-value="ask"]').click()`);
 await until(() => popup.evaluate(`document.querySelector('#mode [data-value="ask"]').getAttribute('aria-pressed') === 'true'`));
+const anything = (await raw('tabs')).text.match(/(\d+)  (?:\[SELECTED\] )?(?:Shop at )?anything/)?.[1];
+await raw('tabs', { select: Number(anything) });
 r = await tool('wait_for', { text: 'Bought', timeout_ms: 1000 });
 check(r.error && r.text.includes('Waiting for the user'), 'back to "Ask me": a website allowed only by the mode asks again', r.text);
 await popup.evaluate(`document.querySelector('#ask-list [data-site="anything.test"] [data-level="block"]')?.click()`);
@@ -669,7 +820,7 @@ writeFileSync(runningFlag, '');
 r = await t.tool('snapshot', { mode: 'text' });
 ov = await overlay('two.html?t3');
 check(!r.error && !!ov && ov.on && !ov.done && (await groupColour('Thread from T3')) === 'blue', 'with the next step it is back, in its working colour (tab group too)', `${JSON.stringify(ov)} ${JSON.stringify(await groups())}`);
-r = await t.tool('close_tab');
+r = await t.tool('close_tab', { tab: Number((await t.tool('tabs')).text.match(/\* (\d+) /)?.[1]) });
 t.proc.kill();
 
 // ---------------------------------------------------------------- stop and resume
@@ -715,7 +866,7 @@ await bPage.detach();
 
 // ---------------------------------------------------------------- showing a tab, closing, taking over
 
-r = await tool('show_tab');
+r = await tool('show_tab', { tab: Number((await tool('tabs')).text.match(/\* (\d+) /)?.[1]) });
 check(!r.error && (await frontTab()) !== front, 'show_tab brings the tab to the front (only on request)', await frontTab());
 // Chat A ends (it was the broker): Chat B takes over, and the extension reconnects by itself.
 a.proc.kill();
@@ -726,7 +877,8 @@ r = await until(async () => {
   return s.error ? null : s;
 }, 10_000, 300);
 check(!!r && r.text.includes('Second'), 'when the broker ends, the next agent takes over', r?.text);
-r = await b.tool('close_tab');
+const tabOf = (text) => Number(text.match(/\* (\d+) /)?.[1]);
+r = await b.tool('close_tab', { tab: tabOf((await b.tool('tabs')).text) });
 check(!r.error && r.text.includes('Closed tab'), 'close_tab', r.text);
 g = await groups();
 check(!g.some((x) => x.title === 'Chat B'), "the chat's tab group is gone with its last tab", JSON.stringify(g));

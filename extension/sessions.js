@@ -163,6 +163,50 @@ export async function openTab(session, url) {
   return tab;
 }
 
+// The tab in front per window, to put it back when a page the agent works on opens a new tab.
+const front = new Map(); // windowId → tabId
+chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+  // Not yet when the tab was just opened by an agent's page: the listener below decides first.
+  setTimeout(() => front.set(windowId, tabId), 300);
+});
+chrome.tabs.query({ active: true }).then((tabs) => tabs.forEach((t) => front.has(t.windowId) || front.set(t.windowId, t.id)));
+
+/** Tabs that pages of an agent opened by themselves (a link with target=_blank, window.open). */
+const popups = new Map(); // session id → [tabId]
+export function takePopups(session) {
+  const list = popups.get(session.id) || [];
+  popups.delete(session.id);
+  return list;
+}
+
+// (tabs.onCreated names the tab in front as the opener, not the one whose page did it.)
+chrome.webNavigation.onCreatedNavigationTarget.addListener(async ({ sourceTabId, tabId }) => {
+  await load();
+  const session = ownerOf(sourceTabId) || [...sessions.values()].find((s) => s.selected === sourceTabId);
+  if (!session || session.tabs.has(tabId) || !atWork.has(session.id)) return;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) return;
+  const before = front.get(tab.windowId);
+  // The user keeps looking at what they were looking at, unless that is the agent's page.
+  if (tab.active && before !== undefined && before !== sourceTabId && before !== tab.id) {
+    chrome.tabs.update(before, { active: true }).catch(() => {});
+  }
+  session.tabs.add(tab.id);
+  if (session.selected === sourceTabId) session.selected = tab.id;
+  popups.set(session.id, [...(popups.get(session.id) || []), tab.id]);
+  if (session.groupId !== null) chrome.tabs.group({ tabIds: [tab.id], groupId: session.groupId }).catch(() => {});
+  chrome.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
+  save();
+});
+
+/** Sessions with a command running: only then a new tab is the agent's doing, not the user's. */
+const atWork = new Map(); // session id → commands running
+export function working(session, n) {
+  const left = (atWork.get(session.id) || 0) + n;
+  if (left > 0) atWork.set(session.id, left);
+  else atWork.delete(session.id);
+}
+
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   await load();
   let hit = false;

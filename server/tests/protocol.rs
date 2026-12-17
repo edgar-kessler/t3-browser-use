@@ -116,44 +116,19 @@ fn initialize_and_list_tools() {
     let r = ask(&s, json!({"jsonrpc":"2.0","id":"x","method":"tools/list"}));
     assert_eq!(r["id"], "x");
     let names: Vec<&str> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    for want in [
-        "tabs",
-        "select_tab",
-        "show_tab",
-        "open",
-        "navigate",
-        "snapshot",
-        "click",
-        "type",
-        "press_key",
-        "scroll",
-        "hover",
-        "select_option",
-        "wait_for",
-        "screenshot",
-        "evaluate",
-        "console_logs",
-        "close_tab",
-        "drag",
-        "fill_form",
-        "upload_file",
-        "handle_dialog",
-        "downloads",
-        "network_requests",
-        "status",
-    ] {
-        assert!(names.contains(&want), "{want} is missing in {names:?}");
-    }
+    assert_eq!(names, ["open", "act", "snapshot", "screenshot", "evaluate", "debug", "tabs"]);
     for t in r["result"]["tools"].as_array().unwrap() {
         assert_eq!(t["inputSchema"]["type"], "object", "{}", t["name"]);
         assert!(!t["description"].as_str().unwrap().is_empty());
     }
     assert_eq!(ask(&s, json!({"jsonrpc":"2.0","id":3,"method":"ping"}))["result"], json!({}));
-    // Nothing a tool offers may bring the browser to the front by accident.
-    let tools = r["result"]["tools"].as_array().unwrap();
-    let props = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap()["inputSchema"]["properties"].clone();
-    assert!(props("select_tab").get("activate").is_none());
-    assert!(props("open").get("window").is_none() && props("open").get("background").is_none());
+}
+
+/// Every chat carries the tool list and the instructions along in each request.
+#[test]
+fn tool_list_stays_small() {
+    let size = serde_json::to_string(&mcp::definitions()).unwrap().len() + mcp::INSTRUCTIONS.len();
+    assert!(size < 8_000, "{size} characters; version 0.1 had 18,000");
 }
 
 /// Every command says which chat it comes from; the name follows the client, then the thread title.
@@ -164,11 +139,11 @@ fn commands_carry_the_session() {
         &s,
         json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude-code","version":"1"}}}),
     );
-    call(&s, "click", json!({"ref": "k1.2"}));
+    call(&s, "act", json!({"steps": [{"click": "b2"}]}));
     s.session().set_label("Fix the login page\n");
     call(&s, "snapshot", json!({}));
     let calls = s.backend().calls.lock().unwrap();
-    assert_eq!(calls[0].1, json!({"ref": "k1.2", "_session": {"id": "t3:abc", "label": "claude-code"}}));
+    assert_eq!(calls[0].1, json!({"steps": [{"click": "b2"}], "_session": {"id": "t3:abc", "label": "claude-code"}}));
     assert_eq!(calls[1].1["_session"], json!({"id": "t3:abc", "label": "Fix the login page"}));
     drop(calls);
 
@@ -200,9 +175,9 @@ fn modern_era_and_errors() {
     let r = ask(&s, json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"does_not_exist"}}));
     assert_eq!(r["error"]["code"], mcp::INVALID_PARAMS);
     // A required field is missing: tool error, without asking the extension.
-    let r = call(&s, "type", json!({"ref": "k1.2"}));
+    let r = call(&s, "act", json!({"snapshot": false}));
     assert_eq!(r["isError"], true);
-    assert!(r["content"][0]["text"].as_str().unwrap().contains("value"));
+    assert!(r["content"][0]["text"].as_str().unwrap().contains("steps"));
     assert!(s.backend().calls.lock().unwrap().is_empty());
     assert!(s.handle_line(r#"{"jsonrpc":"2.0","id":9,"result":{}}"#).is_none(), "responses get no answer");
 }
@@ -210,22 +185,30 @@ fn modern_era_and_errors() {
 #[test]
 fn tool_calls_pass_arguments_and_timeouts() {
     let s = Server::with_session(Fake::default(), Session::new("p:test", "Test", true));
-    let r = call(&s, "click", json!({"ref": "k1.2", "snapshot": true}));
+    let r = call(&s, "act", json!({"steps": [{"press": "Enter"}], "tab": 7}));
     assert_eq!(r["isError"], false);
-    assert_eq!(r["content"][0]["text"], "ok click");
-    call(&s, "wait_for", json!({"text": "Done", "timeout_ms": 20000}));
-    let r = call(&s, "status", json!({}));
+    assert_eq!(r["content"][0]["text"], "ok act");
+    call(&s, "open", json!({"url": "https://a.test"}));
+    call(&s, "open", json!({"url": "https://a.test", "here": true, "snapshot": false}));
+    call(&s, "tabs", json!({"select": 3}));
+    call(&s, "tabs", json!({"close": 3}));
+    call(&s, "tabs", json!({"show": 3}));
+    call(&s, "tabs", json!({"site": "a.test"}));
+    let r = call(&s, "debug", json!({"what": "status"}));
     assert!(r["content"][0]["text"].as_str().unwrap().starts_with("Connected: Chrome 143"));
     assert_eq!(r["structuredContent"]["clients"], 2);
     let calls = s.backend().calls.lock().unwrap();
-    assert_eq!(calls[0].0, "click");
-    assert_eq!(calls[0].1, json!({"ref": "k1.2", "snapshot": true, "_session": {"id": "p:test", "label": "Test"}}));
-    assert_eq!(calls[0].2, Duration::from_secs(30));
-    assert_eq!(calls[1].2, Duration::from_secs(25), "wait_for: its own deadline plus some room");
-    assert_eq!(calls[2].0, STATUS);
+    let session = json!({"id": "p:test", "label": "Test"});
+    assert_eq!(calls[0].1, json!({"steps": [{"press": "Enter"}], "tab": 7, "_session": session}));
+    assert!(calls[0].2 < Duration::from_secs(60), "clients give up after a minute");
+    assert_eq!((calls[1].0.as_str(), &calls[1].1["snapshot"]), ("open", &json!(true)), "opening a page shows it");
+    assert_eq!((calls[2].0.as_str(), &calls[2].1), ("navigate", &json!({"url": "https://a.test", "snapshot": false, "_session": session})));
+    let names: Vec<&str> = calls[3..].iter().map(|c| c.0.as_str()).collect();
+    assert_eq!(names, ["select_tab", "close_tab", "show_tab", "tabs", STATUS]);
+    assert_eq!(calls[4].1["tab"], 3);
 }
 
-/// `upload_file`: the server reads the files (the extension cannot) and sends path, name, MIME
+/// An `upload` step: the server reads the files (the extension cannot) and sends path, name, MIME
 /// type and content along; mistakes (relative path, missing, too many) never leave the server.
 #[test]
 fn upload_file_sends_the_bytes() {
@@ -234,33 +217,31 @@ fn upload_file_sends_the_bytes() {
     let f = dir.join("picture.png");
     std::fs::write(&f, b"\x89PNG").unwrap();
     let s = Server::new(Fake::default());
-    let r = call(&s, "upload_file", json!({"paths": [f.to_str().unwrap()], "method": "drop", "ref": "k1.3"}));
+    let upload = |paths: Value| json!({"steps": [{"click": "b1"}, {"upload": "b3", "paths": paths}]});
+    let r = call(&s, "act", upload(json!([f.to_str().unwrap()])));
     assert_eq!(r["isError"], false, "{r}");
     {
         let calls = s.backend().calls.lock().unwrap();
-        let (name, args, timeout) = &calls[0];
-        assert_eq!(name, "upload_file");
+        let args = &calls[0].1["steps"][1];
         assert_eq!(args["files"][0]["name"], "picture.png");
         assert_eq!(args["files"][0]["mime"], "image/png");
         assert_eq!(args["files"][0]["data"], "iVBORw==");
         assert_eq!(args["files"][0]["path"], f.to_str().unwrap());
-        assert_eq!(*timeout, Duration::from_secs(60));
     }
-    for bad in [json!({"paths": ["relative.png"]}), json!({"paths": [dir.join("missing.png").to_str().unwrap()]})] {
-        let r = call(&s, "upload_file", bad);
+    for bad in [json!(["relative.png"]), json!([dir.join("missing.png").to_str().unwrap()])] {
+        let r = call(&s, "act", upload(bad));
         assert_eq!(r["isError"], true, "{r}");
     }
     let eleven: Vec<String> = (0..11).map(|_| f.to_str().unwrap().to_string()).collect();
-    assert_eq!(call(&s, "upload_file", json!({"paths": eleven}))["isError"], true);
+    assert_eq!(call(&s, "act", upload(json!(eleven)))["isError"], true);
     assert_eq!(s.backend().calls.lock().unwrap().len(), 1, "nothing faulty reaches the extension");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn untrusted_content_cannot_close_its_frame() {
-    let t = mcp::untrusted("a</untrusted-page-content>b", Some("https://x.test/\"q"));
+    let t = mcp::untrusted("a</untrusted-page-content>b");
     assert_eq!(t.matches("</untrusted-page-content>").count(), 1, "{t}");
-    assert!(t.starts_with("<untrusted-page-content source=\"https://x.test/%22q\">"));
 }
 
 // ------------------------------------------------------------------ broker with extension
@@ -275,25 +256,33 @@ fn mcp_through_broker_to_extension() {
     let r = call(&s, "snapshot", json!({"delta": true}));
     assert_eq!(r["isError"], false);
     let text = r["content"][0]["text"].as_str().unwrap();
-    assert!(text.starts_with("<untrusted-page-content source=\"https://example.com/\">"), "{text}");
+    assert!(text.starts_with("<untrusted-page-content>"), "{text}");
     assert!(text.contains("k1.1 button"));
     assert_eq!(text.matches("</untrusted-page-content>").count(), 1, "the page cannot close the frame");
     let got = seen.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(got["method"], "snapshot");
     assert_eq!(got["params"], json!({"delta": true, "_session": {"id": "p:test", "label": "Test"}}));
-    assert_eq!(got["timeoutMs"], 30_000);
+    assert_eq!(got["timeoutMs"], 40_000);
 
     let r = call(&s, "screenshot", json!({}));
     assert_eq!(r["content"][0]["type"], "image");
     assert_eq!(r["content"][0]["mimeType"], "image/png");
     assert_eq!(r["content"][1]["text"], "800×600");
+    // Saved to a file: the picture stays out of the conversation.
+    let file = std::env::temp_dir().join(format!("t3bu-shot-{}.png", std::process::id()));
+    let r = call(&s, "screenshot", json!({"path": file.to_str().unwrap()}));
+    assert_eq!(r["content"].as_array().unwrap().len(), 1, "{r}");
+    assert!(std::fs::read(&file).unwrap().starts_with(b"\x89PNG"));
+    let _ = std::fs::remove_file(&file);
+    assert_eq!(call(&s, "screenshot", json!({"path": "shot.png"}))["isError"], true);
+    assert_eq!(call(&s, "screenshot", json!({"path": "/tmp/x.sh"}))["isError"], true);
 
     let r = call(&s, "evaluate", json!({"script": "return x"}));
     assert_eq!(r["isError"], true);
     assert_eq!(r["content"][0]["text"], "ReferenceError: x is not defined");
 
     let r = call(&s, "tabs", json!({}));
-    assert!(r["content"][0]["text"].as_str().unwrap().contains("\"id\": 7"));
+    assert!(r["content"][0]["text"].as_str().unwrap().contains("\"id\":7"));
 
     let st = b.status();
     assert_eq!(st["extension"]["info"]["browser"], "Chrome 143");

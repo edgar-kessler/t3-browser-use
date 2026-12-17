@@ -1,11 +1,11 @@
-// T3 Browser Use: helpers inside the page (the extension's isolated world, main frame only).
-// Injected on demand by commands.js and kept per document: refs are stable for as long as the
-// document lives ("<doc>.<number>", e.g. "k3f.12"). Every function returns {ok: true, ...} or
-// {ok: false, error} and never throws.
+// T3 Browser Use: helpers inside the page (the extension's isolated world).
+// Injected on demand by pages.js and kept per document: refs are stable for as long as the
+// document lives ("<doc><number>", e.g. "b12"; pages.js gives every document its own letters).
+// Every function returns {ok: true, ...} or {ok: false, error} and never throws. `missing: true`
+// with an error: nothing was done, and trying again in a moment may find the element.
 (() => {
   if (globalThis.__t3bu) return;
 
-  const doc = Math.random().toString(36).slice(2, 5);
   const ids = new WeakMap(); // element → number
   const els = new Map(); // number → WeakRef(element)
   const prev = new Map(); // scope → lines of the last snapshot
@@ -27,7 +27,7 @@
       ids.set(el, n);
       els.set(n, new WeakRef(el));
     }
-    return `${doc}.${n}`;
+    return `${api.doc}${n}`;
   }
 
   /** Is the element drawn? `opacity`: a fully transparent one does not count. */
@@ -61,20 +61,32 @@
   };
   const quote = (s) => JSON.stringify(s);
 
-  // All elements in document order, also inside open shadow roots. Our own indicator
-  // (overlay.js) is not part of the page.
+  // The shadow root of an element, also a closed one (extensions may look inside).
+  function shadow(el) {
+    if (el.shadowRoot) return el.shadowRoot;
+    if (!el.tagName.includes('-')) return null;
+    try {
+      return chrome.dom.openOrClosedShadowRoot(el);
+    } catch {
+      return null;
+    }
+  }
+
+  // All elements in document order, also inside shadow roots. Our own indicator (overlay.js) is
+  // not part of the page.
   function all(root) {
     const out = [];
     const walk = (node) => {
       for (let c = node.firstElementChild; c; c = c.nextElementSibling) {
         if (c.hasAttribute('data-t3bu-overlay')) continue;
         out.push(c);
-        if (c.shadowRoot) walk(c.shadowRoot);
+        const inner = shadow(c);
+        if (inner) walk(inner);
         walk(c);
       }
     };
     if (root.nodeType === 1) out.push(root);
-    if (root.shadowRoot) walk(root.shadowRoot);
+    if (root.nodeType === 1 && shadow(root)) walk(shadow(root));
     walk(root);
     return out;
   }
@@ -137,7 +149,7 @@
     return `${role(el)} ${quote(name(el))}`;
   }
 
-  function line(el) {
+  function line(el, urls) {
     const r = role(el);
     const parts = [`${refOf(el)} ${r}`];
     const n = name(el);
@@ -163,7 +175,7 @@
     } else if (el.isContentEditable && el.innerText.trim() && !n.startsWith(clean(el.innerText).slice(0, 20))) {
       parts.push(`value=${quote(clean(el.innerText, 60))}`);
     }
-    if (tag === 'a') {
+    if ((urls || !n) && tag === 'a') {
       const href = el.getAttribute('href') || '';
       if (href && !href.startsWith('javascript:')) {
         let h = href;
@@ -184,8 +196,6 @@
     if (aria('aria-current') && aria('aria-current') !== 'false') parts.push('current');
     if (tag === 'details') parts.push(el.open ? 'open' : 'closed');
     if (deepActive() === el) parts.push('focused');
-    const rect = el.getBoundingClientRect();
-    if (rect.bottom < 0 || rect.top > innerHeight) parts.push('(offscreen)');
     return parts.join(' ');
   }
 
@@ -197,6 +207,11 @@
 
   function scopeRoot(area) {
     if (!area) return { root: document.body || document.documentElement };
+    if (/^[a-z]{1,3}\d+$/.test(area)) {
+      const { el, error } = byRef(area);
+      return error ? { error } : { root: el };
+    }
+    area = area.replace(/^css=/, '');
     let root;
     try {
       root = document.querySelector(area);
@@ -207,37 +222,45 @@
     return { root };
   }
 
+  const refOfLine = (l) => /^([a-z]+\d+) /.exec(l)?.[1];
+  const bare = (l) => l.replace(/ focused$/, ''); // where the focus is, is not a change of the page
+
+  // What changed since the last snapshot of the same scope: `+` new, `~` the same element in a new
+  // state, and the refs that are gone in one line.
   function diff(key, lines, delta) {
     const before = prev.get(key);
     prev.set(key, lines);
-    if (!delta || !before) return { lines, first: delta && !before };
-    // Scrolling moves elements in and out of view; that is not a change of the page.
-    const bare = (l) => l.replace(/ \(offscreen\)$/, '');
+    if (!delta || !before) return { lines };
     const was = new Set(before.map(bare));
     const now = new Set(lines.map(bare));
+    const wasRefs = new Set(before.map(refOfLine).filter(Boolean));
+    const nowRefs = new Set(lines.map(refOfLine).filter(Boolean));
     const out = [];
-    for (const l of before) if (!now.has(bare(l))) out.push(`- ${l}`);
-    for (const l of lines) if (!was.has(bare(l))) out.push(`+ ${l}`);
+    const gone = [];
+    for (const l of before) {
+      if (now.has(bare(l))) continue;
+      const ref = refOfLine(l);
+      if (!ref) out.push(`- ${l}`);
+      else if (!nowRefs.has(ref)) gone.push(ref);
+    }
+    if (gone.length) out.unshift(`- gone: ${gone.slice(0, 12).join(' ')}${gone.length > 12 ? ` and ${gone.length - 12} more` : ''}`);
+    for (const l of lines) if (!was.has(bare(l))) out.push(`${wasRefs.has(refOfLine(l)) ? '~' : '+'} ${l}`);
     return { lines: out, changes: true };
   }
 
-  function header() {
-    const se = document.scrollingElement || document.documentElement;
-    const y = Math.round(se.scrollTop);
-    const max = Math.max(0, Math.round(se.scrollHeight - innerHeight));
-    return `Page: ${clean(document.title, 120)} — ${location.href}\nScroll: ${y} of ${max}px, viewport ${innerWidth}×${innerHeight}`;
-  }
+  const header = () => `${clean(document.title, 120)} — ${location.href}`;
+  let lastHeader = '';
 
-  const WHOLE = 'interactive||';
+  const WHOLE = 'interactive|||';
 
-  /** One line per interactive element, heading and frame below `root`. */
-  function interactiveLines(root, search) {
+  /** One line per interactive element and heading below `root`. */
+  function interactiveLines(root, search, urls) {
     const lines = [];
+    let link = null; // the last link: cards often link picture, title and price to the same page
     for (const el of all(root)) {
       const tag = el.tagName.toLowerCase();
       const heading = /^h[1-6]$/.test(tag) || el.getAttribute('role') === 'heading';
-      const frame = tag === 'iframe' || tag === 'frame';
-      if (!heading && !frame && !el.matches(INTERACTIVE)) continue;
+      if (!heading && !el.matches(INTERACTIVE)) continue;
       if (!visible(el)) continue;
       let l;
       if (heading) {
@@ -245,10 +268,18 @@
         const t = clean(el.innerText, 120);
         if (!t) continue;
         l = `${'#'.repeat(level)} ${t}`;
-      } else if (frame) {
-        l = `${refOf(el)} frame ${quote(clean(el.title || el.name || el.src, 60))} (content not included)`;
       } else {
-        l = line(el);
+        const r = role(el);
+        const n = name(el);
+        // A wrapper that only repeats the one thing inside it.
+        if (r === 'clickable' && [...el.querySelectorAll(INTERACTIVE)].some((c) => visible(c) && name(c) === n)) continue;
+        l = line(el, urls);
+        if (tag === 'a' && el.href) {
+          const same = link && link.href === el.href;
+          if (same && (!n || n === link.name)) continue;
+          if (same && !link.name && lines[link.at] === link.line) lines.splice(link.at, 1);
+          link = { href: el.href, name: n, at: lines.length, line: l };
+        }
       }
       if (search && !l.toLowerCase().includes(search)) continue;
       lines.push(l);
@@ -261,7 +292,7 @@
     const { root, error } = scopeRoot(a.area);
     if (error) return { ok: false, error };
     const search = (a.search || '').toLowerCase();
-    const key = `${mode}|${a.area || ''}|${search}`;
+    const key = `${mode}|${a.area || ''}|${search}|${a.urls ? 'urls' : ''}`;
     let lines;
     if (mode === 'text') {
       lines = (root.innerText || '')
@@ -269,34 +300,89 @@
         .map((l) => l.replace(/\s+/g, ' ').trim())
         .filter((l) => l && (!search || l.toLowerCase().includes(search)));
     } else {
-      lines = interactiveLines(root, search);
+      lines = interactiveLines(root, search, !!a.urls);
     }
     // Whatever part of the page was asked for, remember the whole of it as well: the delta
     // after the next action then shows what that action changed, not the page all over again.
-    if (key !== WHOLE) prev.set(WHOLE, interactiveLines(document.body || document.documentElement, ''));
+    if (key !== WHOLE) prev.set(WHOLE, interactiveLines(document.body || document.documentElement, '', false));
     const d = diff(key, lines, !!a.delta);
     let body;
-    if (d.changes && !d.lines.length) body = 'No changes since the last snapshot of this scope.';
+    if (d.changes && !d.lines.length) body = 'No changes.';
     else if (mode === 'text') {
-      const max = Math.max(200, Number(a.max_chars) || 8000);
+      const max = Math.max(200, Number(a.max_chars) || 6000);
       body = d.lines.join('\n');
       if (body.length > max) body = body.slice(0, max) + `\n… (${body.length - max} more characters; narrow with area or search)`;
     } else {
-      const limit = Math.max(1, Number(a.limit) || 250);
+      const limit = Math.max(1, Number(a.limit) || 200);
       body = d.lines.slice(0, limit).join('\n');
-      if (d.lines.length > limit) body += `\n… (${d.lines.length - limit} more lines; narrow with area or search, or raise limit)`;
+      if (d.lines.length > limit) body += `\n… (${d.lines.length - limit} more lines; snapshot with area, search or limit shows them)`;
       if (!d.lines.length) body = search ? `Nothing matches ${quote(a.search)}.` : 'No interactive elements.';
     }
-    const note = d.first ? '(first snapshot of this scope – full)\n' : d.changes ? '(changes: - removed, + added)\n' : '';
-    return { ok: true, text: `${header()}\n${note}${body}`, url: location.href };
+    const head = header();
+    const same = d.changes && head === lastHeader;
+    lastHeader = head;
+    return {
+      ok: true, head: same ? '' : head, body, url: location.href, count: d.lines.length, changes: !!d.changes,
+      frames: [...document.querySelectorAll('iframe, frame')].filter((f) => f.clientWidth >= 40 && f.clientHeight >= 24 && rendered(f, true)).length,
+    };
+  }
+
+  /** Resolves when the page has not changed for a moment (at most `max` ms). */
+  function quiet(a) {
+    return new Promise((resolve) => {
+      const finish = () => {
+        clearTimeout(timer);
+        clearTimeout(cap);
+        seen.disconnect();
+        resolve({ ok: true });
+      };
+      let timer = setTimeout(finish, 60);
+      const cap = setTimeout(finish, a.max || 500);
+      const seen = new MutationObserver(() => {
+        clearTimeout(timer);
+        timer = setTimeout(finish, 60);
+      });
+      seen.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    });
+  }
+
+  // ---------------------------------------------------------------- frames
+
+  // Where a frame sits in the window. Frames of other websites cannot see their parent, so each
+  // one asks it ("where am I?") and the parent adds its own place, up to the top.
+  const places = new Map(); // token → {x, y} (top frame only)
+  addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || typeof d.t3buPlace !== 'string' || !Number.isFinite(d.x) || !Number.isFinite(d.y)) return;
+    e.stopImmediatePropagation();
+    const el = all(document.documentElement).find((f) => /^I?FRAME$/.test(f.tagName) && f.contentWindow === e.source);
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    const x = d.x + r.left + el.clientLeft + parseFloat(s.paddingLeft);
+    const y = d.y + r.top + el.clientTop + parseFloat(s.paddingTop);
+    if (window === top) places.set(d.t3buPlace, { x, y });
+    else parent.postMessage({ t3buPlace: d.t3buPlace, x, y }, '*');
+  }, true);
+
+  function askPlace(a) {
+    parent.postMessage({ t3buPlace: a.token, x: 0, y: 0 }, '*');
+    return { ok: true };
+  }
+
+  async function placeOf(a) {
+    for (const end = Date.now() + 3000; !places.has(a.token) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 15));
+    const at = places.get(a.token);
+    places.delete(a.token);
+    return at ? { ok: true, ...at } : { ok: false, error: 'Could not find out where the frame is on the page.' };
   }
 
   // ---------------------------------------------------------------- targets
 
   function byRef(ref) {
-    const m = /^([a-z0-9]+)\.(\d+)$/i.exec(String(ref).trim());
-    if (!m) return { error: `Invalid ref ${quote(ref)} – refs look like "${doc}.12".` };
-    if (m[1] !== doc) return { error: `Ref ${ref} belongs to an earlier page (navigated or reloaded). Take a new snapshot.` };
+    const m = /^([a-z]+)(\d+)$/.exec(String(ref).trim());
+    if (!m) return { error: `Invalid ref ${quote(ref)}: refs look like "${api.doc}12".` };
+    if (m[1] !== api.doc) return { error: `Ref ${ref} belongs to an earlier page (navigated or reloaded). Take a new snapshot. (Meant as text? Write text=${ref}.)` };
     const el = els.get(Number(m[2]))?.deref();
     if (!el || !el.isConnected) return { error: `Ref ${ref} is no longer in the page. Take a new snapshot.` };
     return { el };
@@ -312,11 +398,12 @@
       let list;
       try {
         list = [...document.querySelectorAll(a.selector)];
+        if (!list.length) list = all(document.documentElement).filter((el) => el.matches(a.selector)); // in shadow roots
       } catch (e) {
         return { error: `Invalid CSS selector ${quote(a.selector)}: ${e.message}` };
       }
       const vis = list.filter(visible);
-      if (!vis.length) return { error: list.length ? `${quote(a.selector)} matches ${list.length} element(s), none visible.` : `No element matches ${quote(a.selector)}.` };
+      if (!vis.length) return { error: list.length ? `${quote(a.selector)} matches ${list.length} element(s), none visible.` : `No element matches ${quote(a.selector)}.`, missing: true };
       if (vis.length > 1) return { error: `${quote(a.selector)} matches ${vis.length} visible elements: ${candidates(vis)}. Use a ref or a more specific selector.` };
       return { el: vis[0] };
     }
@@ -330,7 +417,7 @@
         const exact = all(document.body).filter((el) => visible(el) && clean(el.innerText, 500).toLowerCase() === want);
         hits = exact.filter((el) => !exact.some((o) => o !== el && el.contains(o)));
       }
-      if (!hits.length) return { error: `No visible element with text ${quote(a.text_match)}.` };
+      if (!hits.length) return { error: `No visible element with text ${quote(a.text_match)}.`, missing: true };
       if (hits.length > 1) return { error: `${hits.length} elements match ${quote(a.text_match)}: ${candidates(hits)}. Use a ref.` };
       return { el: hits[0] };
     }
@@ -338,8 +425,8 @@
   }
 
   function withTarget(a, fn) {
-    const { el, error } = find(a);
-    if (error) return { ok: false, error };
+    const { el, error, missing } = find(a);
+    if (error) return { ok: false, error, missing };
     return fn(el);
   }
 
@@ -353,6 +440,7 @@
   // `a.keep`: scroll only as far as needed to see it (dragging: source and target both in view).
   function point(a) {
     return withTarget(a, (el) => {
+      if (a.press && (el.disabled || el.getAttribute('aria-disabled') === 'true')) return { ok: false, missing: true, error: `${describe(el)} is disabled.` };
       // A hidden checkbox is clicked where the user would: on its label, near the start (a
       // label's middle may be a link).
       const on = face(el) || el;
@@ -402,13 +490,24 @@
     let el;
     if (a.ref || a.selector || a.text_match) {
       const f = find(a);
-      if (f.error) return { ok: false, error: f.error };
+      if (f.error) return { ok: false, error: f.error, missing: f.missing };
       el = f.el;
+      // Choices take a value too: an option by its label, a checkbox true or false.
+      if (el.tagName === 'SELECT' || (el.tagName === 'LABEL' && el.control?.tagName === 'SELECT')) {
+        return { ...selectOption({ ...a, option: a.value }), kind: 'select' };
+      }
+      const box = /^(checkbox|radio)$/.test(el.type) || /^(checkbox|radio|switch|menuitemcheckbox)$/.test(el.getAttribute('role') || '');
+      if (box) {
+        const on = el.checked ?? el.getAttribute('aria-checked') === 'true';
+        const want = !/^(false|off|no|0|)$/i.test(String(a.value ?? ''));
+        return on === want ? { ok: true, kind: 'same', ref: refOf(el), desc: describe(el), box: boxOf(face(el) || el) } : { ...point(a), kind: 'check' };
+      }
       // A label or wrapper: take the field inside.
       if (!isField(el) && !el.isContentEditable) {
         const inner = el.querySelector?.('input, textarea, [contenteditable=""], [contenteditable=true]');
         if (inner) el = inner;
       }
+      if (el.disabled || el.readOnly) return { ok: false, missing: true, error: `${describe(el)} is disabled or read-only.` };
     } else {
       el = deepActive();
       if (!el || el === document.body) return { ok: false, error: 'No element is focused. Give ref, selector or text_match.' };
@@ -492,7 +591,7 @@
         opts.find((o) => clean(o.label, 500).toLowerCase() === want) ||
         opts.find((o) => o.value === a.option) ||
         opts.find((o) => clean(o.label, 500).toLowerCase().includes(want));
-      if (!hit) return { ok: false, error: `No option ${quote(a.option)}. Options: ${opts.slice(0, 15).map((o) => quote(clean(o.label, 40))).join(', ')}` };
+      if (!hit) return { ok: false, missing: true, error: `No option ${quote(a.option)}. Options: ${opts.slice(0, 15).map((o) => quote(clean(o.label, 40))).join(', ')}` };
       if (hit.disabled) return { ok: false, error: `Option ${quote(hit.label)} is disabled.` };
       el.focus();
       if (el.multiple) hit.selected = true;
@@ -534,6 +633,7 @@
 
   function check(a) {
     const want = a.state === 'hidden' ? false : true;
+    const frames = !!document.querySelector('iframe, frame');
     if (a.selector) {
       let list;
       try {
@@ -541,23 +641,23 @@
       } catch (e) {
         return { ok: false, error: `Invalid CSS selector ${quote(a.selector)}: ${e.message}` };
       }
-      if (list.some(visible) !== want) return { ok: true, met: false };
+      if (list.some(visible) !== want) return { ok: true, met: false, frames };
     }
     if (a.text) {
       const t = clean(a.text, 500).toLowerCase();
       const body = (document.body?.innerText || '').replace(/\s+/g, ' ').toLowerCase();
-      if (body.includes(t) !== want) return { ok: true, met: false };
+      if (body.includes(t) !== want) return { ok: true, met: false, frames };
     }
     return { ok: true, met: true };
   }
 
-  // Rectangle in document coordinates (CSS pixels) for a screenshot of one element.
+  // Rectangle in the viewport (CSS pixels) for a screenshot of one element.
   function rect(a) {
     return withTarget(a, (el) => {
       const on = face(el) || el;
       on.scrollIntoView({ block: 'center', behavior: 'instant' });
       const r = on.getBoundingClientRect();
-      return { ok: true, x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height, dpr: devicePixelRatio, desc: describe(el) };
+      return { ok: true, x: r.left, y: r.top, width: r.width, height: r.height, desc: describe(el) };
     });
   }
 
@@ -589,7 +689,7 @@
           if (list.length === 1) return { ok: true, kind: 'input', token: markFile(list[0]), desc: describe(list[0]), multiple: list[0].multiple };
         } catch {}
       }
-      return { ok: false, error: f.error };
+      return { ok: false, error: f.error, missing: f.missing };
     }
     let el = f.el;
     if (el.matches('input[type=file]')) return { ok: true, kind: 'input', token: markFile(el), desc: describe(el), multiple: el.multiple };
@@ -600,8 +700,17 @@
     return { ...pt, kind: 'button' };
   }
 
+  // Mark an element, so that the debugger can find it (CSS rules, listeners).
+  function mark(a) {
+    return withTarget(a, (el) => {
+      const r = el.getBoundingClientRect();
+      const tag = el.cloneNode(false).outerHTML.replace(/<\/[^>]+>$/, '');
+      return { ok: true, token: markFile(el), ref: refOf(el), desc: describe(el), tag: clean(tag, 300), x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+    });
+  }
+
   function unmarkFile(a) {
-    document.querySelector(`[data-t3bu-upload="${a.token}"]`)?.removeAttribute('data-t3bu-upload');
+    all(document.documentElement).find((el) => el.getAttribute('data-t3bu-upload') === a.token)?.removeAttribute('data-t3bu-upload');
     return { ok: true };
   }
 
@@ -652,7 +761,10 @@
     return { ok: true, dpr: devicePixelRatio, width: innerWidth, height: innerHeight, scrollX, scrollY };
   }
 
-  globalThis.__t3bu = { doc, snapshot, point, clickFallback, hoverFallback, focusField, setValue, fieldValue,
+  const size = () => ({ ok: true, w: innerWidth, h: innerHeight, url: location.href });
+
+  const api = { doc: '', snapshot, quiet, size, askPlace, placeOf, mark, point, clickFallback, hoverFallback, focusField, setValue, fieldValue,
     submitFallback, keyFallback, selectOption, scroll, check, rect, metrics, fileTarget, unmarkFile, dropFiles,
     pasteFiles };
+  globalThis.__t3bu = api;
 })();

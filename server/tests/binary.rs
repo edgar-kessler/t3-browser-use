@@ -81,7 +81,7 @@ fn stdio_session_without_chrome() {
     let r: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
     assert_eq!(r["result"]["serverInfo"]["name"], "t3-browser-use");
     send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
-    send(json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}));
+    send(json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"debug","arguments":{"what":"status"}}}));
     let r: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
     assert_eq!(r["id"], 2);
     let text = r["result"]["content"][0]["text"].as_str().unwrap();

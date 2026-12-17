@@ -2,14 +2,17 @@
 // selected tab, checks what the user allows on the tab's website, and never takes the focus
 // (only show_tab does, and only because the user asked to see the page).
 //
-// Pages are read through chrome.scripting (page.js); clicks, keys, screenshots, evaluate and
-// the console go through chrome.debugger (CDP), so they are real.
+// Pages are read through chrome.scripting (pages.js, page.js); clicks, keys, screenshots, evaluate
+// and the console go through chrome.debugger (CDP), so they are real. `act` runs many commands in
+// one call.
 
 import { readable, requireAccess } from './access.js';
-import { cdp, cleanUrl, consoleLogs, dialogNote, dialogs, guardDialog, networkRequests, sleep, tryCdp, waitEvent } from './cdp.js';
+import { cdp, cleanUrl, dialogNote, dialogs, guardDialog, networkIdle, problemsSince, sleep, tryCdp, waitEvent } from './cdp.js';
+import { consoleText, emulateText, inspectText, markedNode, mockText, networkText, profileText, requestText, storageText, vitalsText } from './debug.js';
 import { alive, done, idle, indicate, step, veil } from './indicator.js';
 import { pressKey } from './keys.js';
-import { getSession, noteAction, openTab, ownerOf, setSelected, touchSession } from './sessions.js';
+import { aim, arrive, childFrames, hasTarget, onTarget, page, readPage, settle, waitLoad } from './pages.js';
+import { getSession, noteAction, openTab, ownerOf, setSelected, takePopups, touchSession, working } from './sessions.js';
 import { covers, levelFor, loadSettings, parseSite, siteOf } from './settings.js';
 
 const VERSION = chrome.runtime.getManifest().version;
@@ -68,7 +71,7 @@ const ACTIONS = {
   click: 'actClick', type: 'actType', fill_form: 'actType', press_key: 'actKey', select_option: 'actSelect',
   hover: 'actHover', drag: 'actDrag', upload_file: 'actUpload', evaluate: 'actScript', scroll: 'actScroll',
   snapshot: 'actRead', console_logs: 'actRead', network_requests: 'actRead', screenshot: 'actLook',
-  wait_for: 'actWait', navigate: 'actLoad', open: 'actLoad',
+  wait_for: 'actWait', navigate: 'actLoad', open: 'actLoad', debug: 'actRead',
 };
 const actionText = (method) => (ACTIONS[method] ? chrome.i18n.getMessage(ACTIONS[method]) : '') || '';
 
@@ -95,7 +98,8 @@ async function use(p, ctx, need) {
   checkScriptable(tab);
   await allow(tab, ctx, need);
   tab = await wake(tab);
-  await indicate(tab.id, ctx.session, { busy: need === 'full', action: ctx.action });
+  // Not waited for: `point` waits, where the pill could be in the way of a click.
+  indicate(tab.id, ctx.session, { busy: need === 'full', action: ctx.action }).catch(() => {});
   return tab;
 }
 
@@ -120,59 +124,9 @@ function describe(tab, settings) {
   return `${tab.title || '(no title)'} — ${url}`;
 }
 
-async function waitLoad(tabId, timeoutMs = 30_000) {
-  const end = Date.now() + timeoutMs;
-  await sleep(150);
-  while (Date.now() < end) {
-    const t = await chrome.tabs.get(tabId).catch(() => null);
-    if (!t) throw new Error('The tab was closed.');
-    if (t.status === 'complete') return t;
-    await sleep(120);
-  }
-  return chrome.tabs.get(tabId);
-}
-
-// ---------------------------------------------------------------- page (page.js)
-
-async function page(tabId, fn, args = {}) {
-  const target = { tabId, frameIds: [0] };
-  const call = async () => {
-    const [probe] = await chrome.scripting.executeScript({ target, func: () => !!globalThis.__t3bu });
-    if (!probe?.result) await chrome.scripting.executeScript({ target, files: ['page.js'] });
-    return chrome.scripting.executeScript({
-      target,
-      func: (name, a) => globalThis.__t3bu[name](a),
-      args: [fn, args],
-    });
-  };
-  // Chrome may put a tab in a collapsed group back to sleep at any moment, and a sleeping page
-  // runs nothing. While the answer is outstanding, say every few seconds that the page is in use
-  // (the call itself is not repeated: it would act twice).
-  let done = false;
-  const pending = call();
-  pending.then(
-    () => (done = true),
-    () => (done = true),
-  );
-  (async () => {
-    for (let i = 0; i < 6 && !done; i++) {
-      await sleep(3000);
-      if (!done && (await tryCdp(tabId))) await cdp(tabId, 'Page.setWebLifecycleState', { state: 'active' }).catch(() => {});
-    }
-  })().catch(() => {});
-  // A page that is stuck all the same (an endless script) must not hold the agent forever.
-  const answer = await Promise.race([pending, sleep(20_000).then(() => 'stuck')]);
-  if (answer === 'stuck') throw new Error('The page did not answer within 20 s (busy, or put to sleep by Chrome). Try again; navigate with to: "reload" if it stays that way.');
-  const [res] = answer;
-  const out = res?.result;
-  if (!out) throw new Error('The page did not answer (still loading or navigating?). Try again.');
-  if (!out.ok) throw new Error(out.error);
-  return out;
-}
-
-const keyFallback = (tabId) => (d) => page(tabId, 'keyFallback', d);
-
 // ---------------------------------------------------------------- answers
+
+const keyFallback = (tabId, frameId = 0) => (d) => page(tabId, 'keyFallback', d, frameId);
 
 /** Text that contains page content: the server frames it as untrusted. */
 function out(text, extra = {}) {
@@ -184,36 +138,158 @@ function plain(text) {
   return { text };
 }
 
-async function settle(tabId) {
-  await sleep(150);
+/** The lines a snapshot after an action has at most: enough to see what happened. */
+const GLANCE = 60;
+
+/** What the page shows now, after an action or on opening it (`delta`: only what changed). */
+async function look(tabId, ctx, delta) {
+  if (dialogs.has(tabId)) return dialogNote(dialogs.get(tabId));
+  await settle(tabId, ctx.since);
+  // The action may have led to another website; read it only if that one is allowed too.
   const t = await chrome.tabs.get(tabId).catch(() => null);
-  if (t?.status === 'loading') await waitLoad(tabId, 15_000);
+  if (!t) return 'The tab was closed.';
+  if (siteOf(urlOf(t)) !== ctx.site && !readable(await loadSettings(), urlOf(t))) {
+    return `The tab is now on ${siteOf(urlOf(t)) ?? 'a page that is not a website'}, which is not allowed yet. A snapshot there will ask the user.`;
+  }
+  ctx.site = siteOf(urlOf(t));
+  try {
+    return (await readPage(t, ctx, { delta, limit: GLANCE })).text;
+  } catch (e) {
+    return `(snapshot failed: ${e.message})`;
+  }
+}
+
+/** Tabs the page opened by itself since the last look: the agent's now, and the newest is selected. */
+async function newTabs(session) {
+  const settings = await loadSettings();
+  const out = [];
+  for (const id of takePopups(session)) {
+    const t = await waitLoad(id, 10_000).catch(() => null);
+    if (t) out.push(`The page opened tab ${id}${session.selected === id ? ' (now selected)' : ''}: ${describe(t, settings)}`);
+  }
+  return out;
 }
 
 async function withSnapshot(tabId, p, text, ctx, own = false) {
-  if (dialogs.has(tabId)) return plain(`${text}\n${dialogNote(dialogs.get(tabId))}`);
-  if (!p.snapshot) return own ? plain(text) : out(text);
-  await settle(tabId);
-  // The action may have led to another website; read it only if that one is allowed too.
-  const t = await chrome.tabs.get(tabId).catch(() => null);
-  if (t && siteOf(urlOf(t)) !== ctx.site && !readable(await loadSettings(), urlOf(t))) {
-    return out(`${text}\n\nThe tab is now on ${siteOf(urlOf(t)) ?? 'a page that is not a website'}, which is not allowed yet. A snapshot there will ask the user.`);
-  }
-  try {
-    const s = await page(tabId, 'snapshot', { delta: true });
-    return out(`${text}\n\n${s.text}`, { url: s.url });
-  } catch (e) {
-    return out(`${text}\n\n(snapshot failed: ${e.message})`);
-  }
-}
-
-function hasTarget(p) {
-  return !!(p.ref || p.selector || p.text_match);
+  // Inside `act` the end of the steps does all this once.
+  if (ctx.batch) return own ? plain(text) : out(text);
+  if (dialogs.has(tabId)) return out(`${text}\n${dialogNote(dialogs.get(tabId))}`);
+  await arrive(tabId);
+  const opened = await newTabs(ctx.session);
+  const parts = [text, ...opened];
+  if (p.snapshot) parts.push('', await look(opened.length ? ctx.session.selected : tabId, ctx, true));
+  return own && parts.length === 1 ? plain(text) : out(parts.join('\n'));
 }
 
 const checkUrl = (url, tool) => {
   if (!/^(https?|file):/i.test(url || '')) throw new Error(`${tool} needs an http(s) or file URL.`);
 };
+
+/** The answer of `open` and `navigate`: where the tab is now, and with `snapshot` what is there. */
+async function loaded(t, p, ctx, text) {
+  const settings = await loadSettings();
+  const may = readable(settings, urlOf(t));
+  if (may) indicate(t.id, ctx.session, { action: '' }).catch(() => {});
+  const still = t.status === 'complete' ? '' : ' (images or scripts still loading)';
+  // The snapshot starts with title and address.
+  if (!p.snapshot || ctx.batch || !may) return out(`${text}: ${describe(t, settings)}${still}`);
+  ctx.site = siteOf(urlOf(t));
+  return out(`${text}${still}:\n${await look(t.id, ctx, false)}`);
+}
+
+async function mouseClick(tabId, at, { button = 'left', double = false } = {}) {
+  const buttons = { left: 1, right: 2, middle: 4 }[button] || 1;
+  return guardDialog(tabId, async () => {
+    await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x, y: at.y });
+    for (const clickCount of double ? [1, 2] : [1]) {
+      await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button, buttons, clickCount });
+      await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button, buttons: 0, clickCount });
+    }
+  });
+}
+
+/** Where to point: an element, or a place in the window ("@120,340"). */
+async function pointAt(tab, ctx, p, need = 'full') {
+  if (p.at) return { ...p.at, desc: `the point ${p.at.x},${p.at.y}`, ref: '', covered: null };
+  return onTarget(tab, ctx, 'point', p, need);
+}
+const named = (r) => (r.ref ? `${r.desc} [${r.ref}]` : r.desc);
+
+/** Give one field its value: text, the option of a select, or true/false for a checkbox. */
+async function fillOne(tab, ctx, f) {
+  const value = String(f.value ?? f.option ?? '');
+  const t = await onTarget(tab, ctx, 'focusField', { ...f, value });
+  if (t.kind === 'select') {
+    await point(tab, ctx, { cursor: centre(t.box), box: t.box });
+    return { ...t, now: t.chosen };
+  }
+  if (t.kind === 'same') return { ...t, now: null };
+  if (t.kind === 'check') {
+    if (!(await tryCdp(tab.id))) await page(tab.id, 'clickFallback', { ...f, ref: t.ref }, t.frameId);
+    else {
+      await point(tab, ctx, { cursor: { x: t.x, y: t.y }, click: true });
+      await mouseClick(tab.id, t);
+    }
+    return { ...t, now: null };
+  }
+  await point(tab, ctx, { cursor: centre(t.box), box: t.box });
+  if (await tryCdp(tab.id)) {
+    if (value) await cdp(tab.id, 'Input.insertText', { text: value });
+    else if (!f.append && !t.empty) await pressKey(tab.id, 'Delete', keyFallback(tab.id, t.frameId));
+  } else {
+    await page(tab.id, 'setValue', { value, append: !!f.append }, t.frameId);
+  }
+  return { ...t, now: (await page(tab.id, 'fieldValue', {}, t.frameId)).value };
+}
+
+/** `fields`: {"First name": "Ada", "#city": "Köln"} or [{target, value}, …]. */
+function fieldList(fields) {
+  if (Array.isArray(fields)) return fields.map(aimed);
+  return Object.entries(fields && typeof fields === 'object' ? fields : {}).map(([target, value]) => ({ ...aim(target), value }));
+}
+
+// ---------------------------------------------------------------- many steps in one call
+
+// How a step is written: the verb with what it acts on ({"click": "b12"}), further arguments next
+// to it ({"type": "b4", "value": "Ada", "submit": true}). Verb → command, name of its main argument.
+const VERBS = {
+  click: ['click', 'target'], type: ['type', 'target'], fill: ['fill_form', 'fields'], press: ['press_key', 'key'],
+  select: ['select_option', 'target'], hover: ['hover', 'target'], scroll: ['scroll', 'target'], drag: ['drag', 'target'],
+  upload: ['upload_file', 'target'], wait: ['wait_for', 'target'], dialog: ['handle_dialog', 'accept'], navigate: ['navigate', 'url'],
+  open: ['open', 'url'], snapshot: ['snapshot', 'area'], screenshot: ['screenshot', 'target'], evaluate: ['evaluate', 'script'], debug: ['debug', 'what'],
+};
+const READS = /^(snapshot|screenshot|evaluate|debug)$/;
+
+export function parseStep(step) {
+  if (!step || typeof step !== 'object' || Array.isArray(step)) throw new Error(`A step is an object like {"click": "b12"}, not ${JSON.stringify(step)}.`);
+  const verb = Object.keys(step).find((k) => Object.hasOwn(VERBS, k));
+  if (!verb) throw new Error(`No verb in ${JSON.stringify(step).slice(0, 120)}. Verbs: ${Object.keys(VERBS).join(', ')}.`);
+  const { [verb]: main, optional, ...rest } = step;
+  const [method, key] = VERBS[verb];
+  const args = { ...rest };
+  if (main && typeof main === 'object' && !Array.isArray(main) && verb !== 'fill') Object.assign(args, main);
+  else if (verb === 'dialog') args.accept = main !== false;
+  else if (main !== true && main !== null && main !== '') args[key] = main;
+  if (verb === 'scroll' && /^(up|down|top|bottom)$/.test(args.target)) {
+    args.to = args.target;
+    delete args.target;
+  }
+  if (verb === 'navigate' && /^(back|forward|reload)$/.test(args.url)) {
+    args.to = args.url;
+    delete args.url;
+  }
+  if (verb === 'wait') {
+    if (typeof args.target === 'number') args.ms = args.target;
+    else if (args.target === 'idle') args.idle = true;
+    else if (args.target) {
+      const a = aim(args.target);
+      if (a.selector) args.selector = a.selector;
+      else args.text = a.text_match ?? String(args.target);
+    }
+    delete args.target;
+  }
+  return { verb, method, args, optional: !!optional, main };
+}
 
 // ---------------------------------------------------------------- commands
 
@@ -278,10 +354,7 @@ const commands = {
     const tab = await openTab(ctx.session, p.url);
     ctx.tabId = tab.id;
     ctx.site = siteOf(p.url);
-    const t = await waitLoad(tab.id, Math.min(ctx.timeoutMs - 2000, 40_000));
-    const settings = await loadSettings();
-    if (readable(settings, urlOf(t))) indicate(t.id, ctx.session, { action: '' }).catch(() => {});
-    return out(`Opened tab ${t.id} in the background: ${describe(t, settings)}${t.status !== 'complete' ? ' (still loading)' : ''}`);
+    return loaded(await waitLoad(tab.id, Math.min(ctx.timeoutMs - 2000, 40_000)), p, ctx, `Opened tab ${tab.id} in the background`);
   },
 
   async navigate(p, ctx) {
@@ -296,61 +369,38 @@ const commands = {
     else if (p.to === 'forward') await chrome.tabs.goForward(tab.id);
     else if (p.to === 'reload') await chrome.tabs.reload(tab.id);
     else throw new Error('Give url or to (back, forward, reload).');
-    const t = await waitLoad(tab.id, Math.min(ctx.timeoutMs - 2000, 40_000));
-    const settings = await loadSettings();
-    if (readable(settings, urlOf(t))) indicate(t.id, ctx.session, { action: '' }).catch(() => {});
-    return out(`Tab ${t.id}: ${describe(t, settings)}${t.status !== 'complete' ? ' (still loading)' : ''}`);
+    return loaded(await waitLoad(tab.id, Math.min(ctx.timeoutMs - 2000, 40_000)), p, ctx, `Tab ${tab.id}`);
   },
 
   async snapshot(p, ctx) {
     const tab = await use(p, ctx, 'read');
-    const s = await page(tab.id, 'snapshot', p);
-    return out(s.text, { url: s.url });
+    return out((await readPage(tab, ctx, p)).text);
   },
 
   async click(p, ctx) {
     const tab = await use(p, ctx, 'full');
-    if (!hasTarget(p)) throw new Error('click needs ref, selector or text_match.');
+    if (!hasTarget(p)) throw new Error('click needs a target.');
     let note = '';
-    let desc;
+    let r;
     if (await tryCdp(tab.id)) {
-      const pt = await page(tab.id, 'point', p);
-      desc = `${pt.desc} [${pt.ref}]`;
-      if (pt.covered) note = `\nNote: the click point was covered by ${pt.covered}.`;
-      const button = p.button || 'left';
-      const buttons = { left: 1, right: 2, middle: 4 }[button] || 1;
-      await point(tab, ctx, { cursor: { x: pt.x, y: pt.y }, click: true });
-      await guardDialog(tab.id, async () => {
-        await cdp(tab.id, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
-        for (const clickCount of p.double ? [1, 2] : [1]) {
-          await cdp(tab.id, 'Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button, buttons, clickCount });
-          await cdp(tab.id, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button, buttons: 0, clickCount });
-        }
-      });
+      r = await pointAt(tab, ctx, { ...p, press: true });
+      if (r.covered) note = ` Note: the click point was covered by ${r.covered}.`;
+      await point(tab, ctx, { cursor: { x: r.x, y: r.y }, click: true });
+      await mouseClick(tab.id, r, p);
     } else {
-      const r = await page(tab.id, 'clickFallback', p);
-      desc = `${r.desc} [${r.ref}]`;
-      note = '\nNote: debugger unavailable, used a synthetic click.';
+      r = await onTarget(tab, ctx, 'clickFallback', p);
+      note = ' Note: debugger unavailable, used a synthetic click.';
     }
-    return withSnapshot(tab.id, p, `Clicked ${desc}.${note}`, ctx);
+    return withSnapshot(tab.id, p, `Clicked ${named(r)}.${note}`, ctx);
   },
 
   async type(p, ctx) {
     const tab = await use(p, ctx, 'full');
-    const f = await page(tab.id, 'focusField', p);
-    await point(tab, ctx, { cursor: centre(f.box), box: f.box });
-    const value = String(p.value ?? '');
-    if (await tryCdp(tab.id)) {
-      if (value) await cdp(tab.id, 'Input.insertText', { text: value });
-      else if (!p.append && !f.empty) await pressKey(tab.id, 'Delete', keyFallback(tab.id));
-    } else {
-      await page(tab.id, 'setValue', { value, append: !!p.append });
-    }
-    const v = await page(tab.id, 'fieldValue');
-    let text = `Typed into ${f.desc} [${f.ref}]` + (v.value !== null ? `; value now ${JSON.stringify(v.value)}` : '');
+    const f = await fillOne(tab, ctx, p);
+    let text = `Typed into ${named(f)}` + (f.now === null ? '' : `: ${JSON.stringify(f.now.length > 100 ? f.now.slice(0, 100) + '…' : f.now)}`);
     if (p.submit) {
-      await guardDialog(tab.id, () => pressKey(tab.id, 'Enter', keyFallback(tab.id)));
-      text += '; pressed Enter';
+      await guardDialog(tab.id, () => pressKey(tab.id, 'Enter', keyFallback(tab.id, f.frameId)));
+      text += ', pressed Enter';
     }
     return withSnapshot(tab.id, p, text + '.', ctx);
   },
@@ -363,39 +413,43 @@ const commands = {
 
   async scroll(p, ctx) {
     const tab = await use(p, ctx, 'read');
-    const r = await page(tab.id, 'scroll', p);
+    const r = hasTarget(p) ? await onTarget(tab, ctx, 'scroll', p, 'read') : await page(tab.id, 'scroll', p);
     return withSnapshot(tab.id, p, r.text, ctx, !hasTarget(p));
   },
 
   async hover(p, ctx) {
     const tab = await use(p, ctx, 'read');
-    if (!hasTarget(p)) throw new Error('hover needs ref, selector or text_match.');
-    let desc;
+    if (!hasTarget(p)) throw new Error('hover needs a target.');
+    let r;
     if (await tryCdp(tab.id)) {
-      const pt = await page(tab.id, 'point', p);
-      desc = `${pt.desc} [${pt.ref}]`;
-      await point(tab, ctx, { cursor: { x: pt.x, y: pt.y } });
-      await cdp(tab.id, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+      r = await pointAt(tab, ctx, p, 'read');
+      await point(tab, ctx, { cursor: { x: r.x, y: r.y } });
+      await cdp(tab.id, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: r.x, y: r.y });
     } else {
-      const r = await page(tab.id, 'hoverFallback', p);
-      desc = `${r.desc} [${r.ref}]`;
+      r = await onTarget(tab, ctx, 'hoverFallback', p, 'read');
     }
-    await sleep(200);
-    return withSnapshot(tab.id, p, `Hovering ${desc}.`, ctx);
+    await sleep(150);
+    return withSnapshot(tab.id, p, `Hovering ${named(r)}.`, ctx);
   },
 
   async select_option(p, ctx) {
     const tab = await use(p, ctx, 'full');
-    const r = await page(tab.id, 'selectOption', p);
+    const r = await onTarget(tab, ctx, 'selectOption', { ...p, option: p.option ?? p.value });
     await point(tab, ctx, { cursor: centre(r.box), box: r.box });
-    return withSnapshot(tab.id, p, `Selected ${JSON.stringify(r.chosen)} in ${r.desc} [${r.ref}].`, ctx);
+    return withSnapshot(tab.id, p, `Selected ${JSON.stringify(r.chosen)} in ${named(r)}.`, ctx);
   },
 
   async wait_for(p, ctx) {
-    if (!p.selector && !p.text && !p.url) throw new Error('wait_for needs selector, text or url.');
+    if (p.ms) {
+      const ms = Math.min(Number(p.ms) || 0, 30_000, ctx.timeoutMs - 1000);
+      await sleep(Math.max(0, ms));
+      return plain(`Waited ${ms} ms.`);
+    }
+    if (!p.selector && !p.text && !p.url && !p.idle) throw new Error('wait needs text, selector, url or idle.');
     const tab = await wake(await getTab(p, ctx.session));
     await allow(tab, ctx, 'read');
-    const limit = Math.min(Number(p.timeout_ms) || 10_000, 60_000);
+    if (p.idle) await tryCdp(tab.id); // from here on requests are seen
+    const limit = Math.min(Number(p.timeout_ms) || 10_000, 60_000, Math.max(1000, ctx.timeoutMs - 1500));
     const start = Date.now();
     let lastErr = '';
     while (Date.now() - start <= limit) {
@@ -403,25 +457,32 @@ const commands = {
       if (!t) throw new Error('The tab was closed.');
       const settings = await loadSettings();
       let met = !p.url || urlOf(t).includes(p.url);
+      if (met && p.idle) met = t.status === 'complete' && networkIdle(tab.id);
       if (met && (p.selector || p.text)) {
         try {
           checkScriptable(t);
           // The tab may have moved on to a website that is not allowed.
           if (!readable(settings, urlOf(t))) throw new Error(`the tab is on ${siteOf(urlOf(t))}, which is not allowed yet`);
-          met = (await page(tab.id, 'check', p)).met;
+          const c = await page(tab.id, 'check', p);
+          met = c.met;
+          if (!met && c.frames && p.state !== 'hidden') {
+            for (const f of await childFrames(tab.id, siteOf(urlOf(t)))) {
+              if (f.own || readable(settings, f.url)) met ||= (await page(tab.id, 'check', p, f.frameId).catch(() => null))?.met || false;
+            }
+          }
         } catch (e) {
           lastErr = e.message;
           if (/Invalid CSS selector|does not let extensions/.test(lastErr)) throw e;
           met = false; // still loading
         }
       }
-      if (met) return out(`Condition met after ${Date.now() - start} ms. Tab ${t.id}: ${describe(t, settings)}`);
-      await sleep(200);
+      if (met) return out(`There after ${Date.now() - start} ms${p.url ? `: ${describe(t, settings)}` : '.'}`);
+      await sleep(80);
     }
-    const what = [p.selector && `selector ${JSON.stringify(p.selector)}`, p.text && `text ${JSON.stringify(p.text)}`, p.url && `url containing ${JSON.stringify(p.url)}`]
+    const what = [p.selector && `selector ${JSON.stringify(p.selector)}`, p.text && `text ${JSON.stringify(p.text)}`, p.url && `url containing ${JSON.stringify(p.url)}`, p.idle && 'the network']
       .filter(Boolean)
       .join(' and ');
-    throw new Error(`Timed out after ${limit} ms waiting for ${what} to be ${p.state === 'hidden' ? 'hidden' : 'visible'}.${lastErr ? ' Last error: ' + lastErr : ''}`);
+    throw new Error(`Timed out after ${limit} ms waiting for ${what} to be ${p.state === 'hidden' ? 'hidden' : p.idle && !p.text && !p.selector ? 'idle' : 'visible'}.${lastErr ? ' Last error: ' + lastErr : ''}`);
   },
 
   async screenshot(p, ctx) {
@@ -433,13 +494,16 @@ const commands = {
     await veil(tab.id, true);
     try {
       const m = await page(tab.id, 'metrics');
-      const scale = m.dpr > 1 ? 1 / m.dpr : 1; // picture in CSS pixels: smaller, and coordinates match
+      const part = Math.min(1, Math.max(0.1, Number(p.scale) || 1));
+      const scale = part / Math.max(1, m.dpr); // picture in CSS pixels: smaller, and coordinates match
+      const format = /\.png$/i.test(p.path || '') ? 'png' : /\.jpe?g$/i.test(p.path || '') ? 'jpeg' : 'webp';
       let clip;
       let what = 'viewport';
       let note = '';
       if (hasTarget(p)) {
-        const r = await page(tab.id, 'rect', p);
-        clip = { x: r.x, y: r.y, width: Math.max(1, r.width), height: Math.max(1, Math.min(r.height, 8000)), scale };
+        const r = await onTarget(tab, ctx, 'rect', p, 'read');
+        const now = await page(tab.id, 'metrics'); // finding it has scrolled the page
+        clip = { x: r.x + now.scrollX, y: r.y + now.scrollY, width: Math.max(1, r.width), height: Math.max(1, Math.min(r.height, 8000)), scale };
         what = r.desc;
       } else if (p.full_page) {
         const lm = await cdp(tab.id, 'Page.getLayoutMetrics');
@@ -453,7 +517,7 @@ const commands = {
       }
       const shoot = (ms) =>
         Promise.race([
-          cdp(tab.id, 'Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: !!p.full_page || hasTarget(p) }),
+          cdp(tab.id, 'Page.captureScreenshot', { format, ...(format === 'png' ? {} : { quality: 82 }), clip, captureBeyondViewport: !!p.full_page || hasTarget(p) }),
           sleep(ms).then(() => null),
         ]);
       // Chrome draws background tabs on request, without bringing them to the front.
@@ -480,8 +544,8 @@ const commands = {
       }
       return {
         image: shot.data,
-        mimeType: 'image/png',
-        text: `Screenshot of ${what}: ${Math.round(clip.width)}×${Math.round(clip.height)} CSS px${note}, tab ${tab.id}.`,
+        mimeType: `image/${format}`,
+        text: `Screenshot of ${what}: ${Math.round(clip.width)}×${Math.round(clip.height)} px${part < 1 ? `, scaled to ${part} (divide by it for "@x,y")` : ''}${note}.`,
         untrusted: true,
       };
     } finally {
@@ -507,30 +571,74 @@ const commands = {
       throw new Error(d.exception?.description || d.text || 'Exception in evaluate');
     }
     const v = r.result;
-    let text = v.type === 'undefined' ? 'undefined' : 'value' in v ? JSON.stringify(v.value, null, 2) : v.unserializableValue || v.description;
-    if (text && text.length > 50_000) text = text.slice(0, 50_000) + `\n… (${text.length - 50_000} more characters)`;
+    let text = v.type === 'undefined' ? 'undefined' : 'value' in v ? JSON.stringify(v.value) : v.unserializableValue || v.description;
+    const max = Math.max(200, Number(p.max_chars) || 12_000);
+    if (text && text.length > max) text = text.slice(0, max) + `\n… (${text.length - max} more characters; return less, or raise max_chars)`;
     return out(text ?? 'undefined');
   },
 
   async console_logs(p, ctx) {
     const tab = await use(p, ctx, 'read');
-    const level = p.level || 'all';
-    const list = (await consoleLogs(tab.id)).filter((e) => level === 'all' || e.level === level || (level === 'warn' && e.level === 'error'));
-    const last = list.slice(-Math.max(1, Number(p.last) || 50));
-    if (!last.length) return out(`No console messages${level !== 'all' ? ` at level ${level}` : ''} in tab ${tab.id}.`);
-    return out(last.map((e) => `[${e.level}] ${e.text}${e.at ? `  (${e.at})` : ''}`).join('\n'));
+    return out(await consoleText(tab.id, p));
+  },
+
+  async network_requests(p, ctx) {
+    const tab = await use(p, ctx, 'read');
+    return out(await networkText(tab.id, p));
+  },
+
+  async debug(p, ctx) {
+    const what = p.what;
+    if (what === 'downloads') return commands.downloads(p, ctx);
+    // Changing how the page behaves, running steps and seeing what was sent needs full access.
+    const full = what === 'emulate' || what === 'mock' || what === 'request' || ((what === 'vitals' || what === 'profile') && (p.reload || p.steps));
+    const kinds = ['console', 'network', 'request', 'vitals', 'profile', 'inspect', 'storage', 'emulate', 'mock', 'downloads'];
+    if (!kinds.includes(what)) throw new Error(`debug needs what: ${kinds.join(', ')} or status.`);
+    const tab = await use(p, ctx, full ? 'full' : 'read');
+    if (!(await tryCdp(tab.id))) throw new Error('debug needs the debugger (another debugger is attached to this tab?).');
+    const reload = async () => {
+      await cdp(tab.id, 'Page.reload');
+      const t = await waitLoad(tab.id, 25_000);
+      await sleep(600); // late shifts and long tasks count too
+      await allow(t, ctx, 'read');
+    };
+    if (what === 'console') return out(await consoleText(tab.id, p));
+    if (what === 'network') return out(await networkText(tab.id, p));
+    if (what === 'request') return out(await requestText(tab.id, p));
+    if (what === 'storage') return out(await storageText(tab.id));
+    if (what === 'emulate') return plain(await emulateText(tab.id, p));
+    if (what === 'mock') return plain(await mockText(tab.id, p));
+    if (what === 'vitals') {
+      if (p.reload) await reload();
+      return out(await vitalsText(tab.id));
+    }
+    if (what === 'profile') {
+      let did = '';
+      const text = await profileText(tab.id, async () => {
+        if (p.steps) did = (await runSteps({ tab: p.tab, steps: p.steps }, ctx)).text + '\n';
+        else if (p.reload) await reload();
+        else await sleep(Math.min(Math.max(100, Number(p.ms) || 2000), 20_000));
+      });
+      return out(did + text);
+    }
+    if (!hasTarget(p)) throw new Error('inspect needs a target.');
+    const m = await onTarget(tab, ctx, 'mark', p, 'read');
+    try {
+      return out(await inspectText(tab.id, m, p.props));
+    } finally {
+      page(tab.id, 'unmarkFile', { token: m.token }, m.frameId).catch(() => {});
+    }
   },
 
   async drag(p, ctx) {
     const tab = await use(p, ctx, 'full');
-    if (!hasTarget(p)) throw new Error('drag needs the source as ref, selector or text_match.');
-    const to = { ref: p.to_ref, selector: p.to_selector, text_match: p.to_text_match };
-    if (!hasTarget(to)) throw new Error('drag needs the target as to_ref, to_selector or to_text_match.');
+    const to = p.to ? aim(p.to) : { ref: p.to_ref, selector: p.to_selector, text_match: p.to_text_match };
+    if (!hasTarget(p) || !hasTarget(to)) throw new Error('drag needs a target and `to`, the target to drop it on.');
     if (!(await tryCdp(tab.id))) throw new Error('drag needs the debugger (another debugger is attached to this tab?).');
     // Bring the target into view first, then the source: only as far as needed, so both are visible.
-    await page(tab.id, 'point', { ...to, keep: true });
-    const a = await page(tab.id, 'point', { ...p, keep: true });
-    const b = await page(tab.id, 'point', { ...to, keep: true });
+    await pointAt(tab, ctx, { ...to, keep: true });
+    const a = await pointAt(tab, ctx, { ...p, keep: true });
+    const b = await pointAt(tab, ctx, { ...to, keep: true });
     // Chrome intercepts HTML5 dragging (draggable); otherwise mouse events do (lists, sliders).
     await cdp(tab.id, 'Input.setInterceptDrags', { enabled: true }).catch(() => {});
     const intercepted = waitEvent(tab.id, 'Input.dragIntercepted', 1500);
@@ -558,40 +666,25 @@ const commands = {
     } finally {
       await cdp(tab.id, 'Input.setInterceptDrags', { enabled: false }).catch(() => {});
     }
-    return withSnapshot(tab.id, p, `Dragged ${a.desc} [${a.ref}] onto ${b.desc} [${b.ref}]${html5?.data ? ' (HTML5 drag and drop)' : ''}.`, ctx);
+    return withSnapshot(tab.id, p, `Dragged ${named(a)} onto ${named(b)}${html5?.data ? ' (HTML5 drag and drop)' : ''}.`, ctx);
   },
 
   async fill_form(p, ctx) {
     const tab = await use(p, ctx, 'full');
-    const fields = Array.isArray(p.fields) ? p.fields : [];
-    if (!fields.length) throw new Error('fill_form needs fields.');
-    const cdpOk = await tryCdp(tab.id);
+    const fields = fieldList(p.fields);
+    if (!fields.length) throw new Error('fill needs fields.');
     const done = [];
     for (const [i, f] of fields.entries()) {
       try {
-        if (!hasTarget(f)) throw new Error('needs ref, selector or text_match');
-        if (f.option !== undefined && f.option !== null) {
-          const r = await page(tab.id, 'selectOption', f);
-          await point(tab, ctx, { cursor: centre(r.box), box: r.box });
-          done.push(`${r.desc} [${r.ref}] = ${JSON.stringify(r.chosen)}`);
-          continue;
-        }
-        const value = String(f.value ?? '');
-        const t = await page(tab.id, 'focusField', f);
-        await point(tab, ctx, { cursor: centre(t.box), box: t.box });
-        if (cdpOk) {
-          if (value) await cdp(tab.id, 'Input.insertText', { text: value });
-          else if (!t.empty) await pressKey(tab.id, 'Delete', keyFallback(tab.id));
-        } else {
-          await page(tab.id, 'setValue', { value });
-        }
-        done.push(`${t.desc} [${t.ref}]`);
+        if (!hasTarget(f)) throw new Error('no target');
+        const r = await fillOne(tab, ctx, f);
+        done.push(named(r) + (r.kind === 'select' ? ` = ${JSON.stringify(r.now)}` : ''));
       } catch (e) {
         const head = done.length ? `Filled ${done.length} of ${fields.length}: ${done.join('; ')}.\n` : '';
         throw new Error(`${head}Field ${i + 1} failed: ${e.message}`);
       }
     }
-    return withSnapshot(tab.id, p, `Filled ${done.length} field(s): ${done.join('; ')}. Not submitted.`, ctx);
+    return withSnapshot(tab.id, p, `Filled ${done.length} field(s): ${done.join('; ')}.`, ctx);
   },
 
   async upload_file(p, ctx) {
@@ -602,33 +695,25 @@ const commands = {
     const method = p.method || 'auto';
     if (method === 'drop') {
       if (!hasTarget(p)) throw new Error('method drop needs the drop zone as ref, selector or text_match.');
-      const r = await page(tab.id, 'dropFiles', { ...p, files });
+      const r = await onTarget(tab, ctx, 'dropFiles', { ...p, files });
       return withSnapshot(tab.id, p, `Dropped ${names} onto ${r.desc} [${r.ref}]${r.taken ? '' : ' (the page did not handle the drop: check with snapshot)'}.`, ctx);
     }
     if (method === 'paste') {
-      const r = await page(tab.id, 'pasteFiles', { ...p, files });
+      const r = hasTarget(p) ? await onTarget(tab, ctx, 'pasteFiles', { ...p, files }) : await page(tab.id, 'pasteFiles', { files });
       return withSnapshot(tab.id, p, `Pasted ${names} into ${r.desc} [${r.ref}]${r.taken ? '' : ' (the page did not handle the paste: check with snapshot)'}.`, ctx);
     }
     if (!(await tryCdp(tab.id))) throw new Error('upload_file needs the debugger; try method drop or paste.');
     const paths = files.map((f) => f.path);
-    const t = await page(tab.id, 'fileTarget', p);
+    const t = hasTarget(p) ? await onTarget(tab, ctx, 'fileTarget', p) : await page(tab.id, 'fileTarget', p);
     if (t.kind === 'input') {
       try {
         if (paths.length > 1 && !t.multiple) throw new Error(`${t.desc} takes one file, got ${paths.length}.`);
-        const doc = await cdp(tab.id, 'DOM.getDocument', { depth: 0 });
-        const sel = `[data-t3bu-upload="${t.token}"]`;
-        let { nodeId } = await cdp(tab.id, 'DOM.querySelector', { nodeId: doc.root.nodeId, selector: sel });
-        if (!nodeId) {
-          // Inside a shadow root: through the search, which looks in there too.
-          const found = await cdp(tab.id, 'DOM.performSearch', { query: sel, includeUserAgentShadowDOM: true });
-          const hits = found.resultCount ? await cdp(tab.id, 'DOM.getSearchResults', { searchId: found.searchId, fromIndex: 0, toIndex: 1 }) : { nodeIds: [] };
-          await cdp(tab.id, 'DOM.discardSearchResults', { searchId: found.searchId }).catch(() => {});
-          nodeId = hits.nodeIds[0];
-        }
-        if (!nodeId) throw new Error('Could not reach the file field.');
+        const nodeId = await markedNode(tab.id, t.token);
+        // shortcut: the debugger session covers this website's frames only; attach to the frame's own target if people need file fields there.
+        if (!nodeId) throw new Error('Could not reach the file field (in a frame of another website?). Method drop or paste may work.');
         await cdp(tab.id, 'DOM.setFileInputFiles', { files: paths, nodeId });
       } finally {
-        await page(tab.id, 'unmarkFile', { token: t.token }).catch(() => {});
+        await page(tab.id, 'unmarkFile', { token: t.token }, t.frameId || 0).catch(() => {});
       }
       return withSnapshot(tab.id, p, `Set ${names} on ${t.desc}.`, ctx);
     }
@@ -717,38 +802,95 @@ const commands = {
     );
   },
 
-  async network_requests(p, ctx) {
-    const tab = await use(p, ctx, 'read');
-    let list = await networkRequests(tab.id);
-    if (p.filter) list = list.filter((r) => r.url.toLowerCase().includes(String(p.filter).toLowerCase()));
-    if (p.failed) list = list.filter((r) => r.failed || r.status >= 400);
-    list = list.slice(-Math.max(1, Number(p.last) || 50));
-    if (!list.length) {
-      return plain(`No requests${p.filter || p.failed ? ' matching' : ''} recorded in tab ${tab.id}. Requests are recorded from the first action on the tab; reload (navigate to: reload) to see the page load.`);
-    }
-    const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(0, Math.round(n / 1024))} KB`);
-    return out(
-      list
-        .map((r) => {
-          const status = r.failed ? `FAILED ${r.failed}` : r.status ?? 'pending';
-          const ms = r.end && r.start ? ` ${Math.round((r.end - r.start) * 1000)} ms` : '';
-          const size = r.size ? ` ${kb(r.size)}` : '';
-          return `${r.method || 'GET'} ${status} ${cleanUrl(r.url)}  (${r.type || '?'}${size}${ms}${r.cached ? ', cache' : ''})`;
-        })
-        .join('\n'),
-    );
-  },
-
   async close_tab(p, ctx) {
     const tab = await getTab(p, ctx.session);
     // Its own tabs the agent may always close; the user's only with full access to the website.
     await allow(tab, ctx, 'full', null);
-    const text = `Closed tab ${tab.id}: ${describe(tab, await loadSettings())}`;
+    const settings = await loadSettings();
+    let text = `Closed tab ${tab.id}: ${describe(tab, settings)}`;
+    if (ctx.session.selected === tab.id) {
+      const next = [...ctx.session.tabs].filter((id) => id !== tab.id).pop() ?? null;
+      const t = next === null ? null : await chrome.tabs.get(next).catch(() => null);
+      setSelected(ctx.session, t ? next : null);
+      if (t) text += `\nNow selected: tab ${next}: ${describe(t, settings)}`;
+    }
     await chrome.tabs.remove(tab.id);
-    if (ctx.session.selected === tab.id) setSelected(ctx.session, null);
     ctx.tabId = null;
     return out(text);
   },
+};
+
+/** `target` as agents write it → ref, selector, text_match or at. */
+function aimed({ target, ...p }) {
+  return target === undefined ? p : { ...p, ...aim(target) };
+}
+
+async function checkRunning(session) {
+  if ((await loadSettings()).paused) throw new Error(PAUSED_ALL);
+  if (session.paused) throw new Error(PAUSED);
+}
+
+/** Run the steps in order; stops at the first failure (unless the step is `optional`). */
+async function runSteps(p, ctx) {
+  const steps = Array.isArray(p.steps) ? p.steps : [];
+  if (!steps.length) throw new Error('act needs steps, e.g. [{"click": "b12"}].');
+  if (steps.length > 50) throw new Error('At most 50 steps in one call.');
+  const end = Date.now() + ctx.timeoutMs - 4000;
+  const lines = [];
+  const images = [];
+  let failed = false;
+  let tabId = null;
+  let last = '';
+  const say = (i, text) => lines.push(steps.length > 1 ? `${i + 1}. ${text}` : text);
+  for (const [i, raw] of steps.entries()) {
+    let step = null;
+    try {
+      step = parseStep(raw);
+      if (i > 0) await checkRunning(ctx.session); // the user may press Stop between two steps
+      if (Date.now() > end) throw new Error('not run, the time for one call is used up. Send the remaining steps again.');
+      if (tabId !== null && dialogs.has(tabId) && step.verb !== 'dialog') throw new Error(dialogNote(dialogs.get(tabId)));
+      ctx.timeoutMs = end - Date.now() + 2000;
+      ctx.action = actionText(step.method);
+      ctx.batch = true;
+      const r = await commands[step.method]({ tab: p.tab, ...aimed(step.args) }, ctx);
+      if (r.image) images.push({ data: r.image, mimeType: r.mimeType });
+      if (r.images) images.push(...r.images);
+      say(i, r.text);
+      last = step.method;
+      if (ctx.tabId !== null && i < steps.length - 1 && !dialogs.has(ctx.tabId)) await arrive(ctx.tabId).catch(() => {});
+      for (const t of await newTabs(ctx.session)) lines.push(t);
+    } catch (e) {
+      if (step?.optional && !/paused T3 Browser Use/.test(e.message)) {
+        say(i, `Skipped (optional): ${e.message}`);
+        continue;
+      }
+      const rest = steps.length - i - 1;
+      say(i, `${step ? step.verb : 'Step'} failed: ${e.message}${rest ? `\nNot run: the ${rest} step${rest === 1 ? '' : 's'} after it.` : ''}`);
+      failed = true;
+      break;
+    } finally {
+      tabId = ctx.tabId;
+      ctx.batch = false;
+    }
+  }
+  return { text: lines.join('\n'), images, failed, last };
+}
+
+commands.act = async function act(p, ctx) {
+  const started = Date.now();
+  ctx.since = started;
+  const r = await runSteps(p, ctx);
+  const parts = [r.text];
+  const tabId = p.tab ?? ctx.session.selected;
+  const allowed = ctx.tabId !== null; // some step got as far as an allowed tab
+  const reading = READS.test(r.last) && !r.failed;
+  if (tabId !== null && dialogs.has(Number(tabId))) parts.push(dialogNote(dialogs.get(Number(tabId))));
+  else if (tabId !== null && allowed && p.snapshot !== false && !reading && !ctx.session.paused) parts.push(await look(Number(tabId), ctx, true));
+  if (ctx.tabId !== null) {
+    const bad = problemsSince(ctx.tabId, started);
+    if (bad.length) parts.push(`Errors during this: ${bad.slice(0, 4).join(' | ')}${bad.length > 4 ? ` and ${bad.length - 4} more` : ''}`);
+  }
+  return out(parts.join('\n'), { images: r.images, failed: r.failed });
 };
 
 /** Run one command from an agent. */
@@ -761,17 +903,17 @@ export async function run(method, params, timeoutMs) {
     return { text: 'ok' };
   }
   const session = await touchSession(_session);
-  const settings = await loadSettings();
-  if (settings.paused) throw new Error(PAUSED_ALL);
-  if (session.paused) throw new Error(PAUSED);
-  const fn = commands[method];
+  await checkRunning(session);
+  const fn = Object.hasOwn(commands, method) ? commands[method] : null;
   if (!fn) throw new Error(`Unknown command ${method} (extension ${VERSION}; update the extension?)`);
-  const ctx = { session, timeoutMs, tabId: null, site: null, action: actionText(method) };
+  const ctx = { session, timeoutMs, tabId: null, site: null, action: actionText(method), since: Date.now(), batch: false };
   step(session, 1);
+  working(session, 1);
   try {
-    return await fn(p, ctx);
+    return await fn(aimed(p), ctx);
   } finally {
     step(session, -1);
+    working(session, -1);
     noteAction(session, method, ctx.site);
     if (ctx.tabId !== null) idle(ctx.tabId);
   }

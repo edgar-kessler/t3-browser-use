@@ -10,6 +10,9 @@ const logs = new Map(); // tabId → [{level, text, at, ts}]
 const waiters = []; // {tabId, method, resolve, timer}
 export const dialogs = new Map(); // tabId → {type, message, defaultPrompt, url}
 const requests = new Map(); // tabId → Map(requestId → entry), oldest first
+let requestNumber = 0;
+/** What the agent set up for a tab (debug: emulate, mock); put back when the debugger attaches again. */
+const setups = new Map(); // tabId → {emulate, mocks: [{url, status, body, type, block}]}
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -34,7 +37,65 @@ async function attach(tabId) {
   await send('Log.enable');
   // See dialogs (alert/confirm/prompt) and requests from now on.
   await send('Page.enable');
-  await send('Network.enable', { maxTotalBufferSize: 0 });
+  await send('Network.enable', { maxTotalBufferSize: 10_000_000, maxResourceBufferSize: 2_000_000 });
+  if (setups.has(tabId)) await applySetup(tabId, send);
+}
+
+const SPEEDS = {
+  offline: { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 },
+  slow: { offline: false, latency: 560, downloadThroughput: 50_000, uploadThroughput: 50_000 },
+  '4g': { offline: false, latency: 150, downloadThroughput: 200_000, uploadThroughput: 90_000 },
+  full: { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 },
+};
+export const NETWORK_SPEEDS = Object.keys(SPEEDS);
+
+async function applySetup(tabId, send) {
+  const { emulate: e = {}, mocks = [] } = setups.get(tabId) || {};
+  if (e.width || e.height || e.mobile) {
+    const [width, height] = [e.width || 390, e.height || 844];
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: !!e.mobile });
+  } else await send('Emulation.clearDeviceMetricsOverride');
+  await send('Emulation.setTouchEmulationEnabled', { enabled: !!e.mobile });
+  const features = [];
+  if (e.dark !== undefined) features.push({ name: 'prefers-color-scheme', value: e.dark ? 'dark' : 'light' });
+  if (e.reduced_motion) features.push({ name: 'prefers-reduced-motion', value: 'reduce' });
+  await send('Emulation.setEmulatedMedia', { features });
+  await send('Emulation.setCPUThrottlingRate', { rate: Math.max(1, Number(e.cpu) || 1) });
+  await send('Network.emulateNetworkConditions', SPEEDS[e.network] || SPEEDS.full);
+  if (mocks.length) await send('Fetch.enable', { patterns: mocks.map((m) => ({ urlPattern: m.url })) });
+  else await send('Fetch.disable');
+}
+
+/** Change what is set up for a tab (`change` edits {emulate, mocks} in place), and apply it. */
+export async function setUp(tabId, change) {
+  await attach(tabId);
+  touch(tabId);
+  const s = setups.get(tabId) || { emulate: {}, mocks: [] };
+  change(s);
+  setups.set(tabId, s);
+  await applySetup(tabId, (method, params) => chrome.debugger.sendCommand({ tabId }, method, params));
+  return s;
+}
+
+const wildcard = (pattern) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`);
+
+function answerPaused(tabId, p) {
+  const send = (method, params) => chrome.debugger.sendCommand({ tabId }, method, { requestId: p.requestId, ...params }).catch(() => {});
+  const m = setups.get(tabId)?.mocks.find((x) => wildcard(x.url).test(p.request.url));
+  if (!m) return send('Fetch.continueRequest');
+  if (m.block) return send('Fetch.failRequest', { errorReason: 'BlockedByClient' });
+  const origin = p.request.headers.Origin || p.request.headers.origin || '*';
+  const bytes = new TextEncoder().encode(m.body);
+  return send('Fetch.fulfillRequest', {
+    responseCode: m.status,
+    responseHeaders: [
+      { name: 'content-type', value: m.type },
+      { name: 'access-control-allow-origin', value: origin },
+      { name: 'access-control-allow-credentials', value: 'true' },
+      { name: 'access-control-allow-headers', value: '*' },
+    ],
+    body: btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join('')),
+  });
 }
 
 function touch(tabId) {
@@ -144,7 +205,7 @@ export function cleanUrl(u) {
 function noteRequest(tabId, id, patch) {
   let m = requests.get(tabId);
   if (!m) requests.set(tabId, (m = new Map()));
-  const e = m.get(id) || {};
+  const e = m.get(id) || { id, n: ++requestNumber, at: Date.now() };
   m.set(id, Object.assign(e, patch));
   if (m.size > REQUEST_LIMIT) m.delete(m.keys().next().value);
 }
@@ -179,6 +240,40 @@ export async function networkRequests(tabId) {
   return [...(requests.get(tabId)?.values() || [])].filter((r) => r.url);
 }
 
+/** Is data the page asked for after `since` (wall clock) still on its way? */
+export function busySince(tabId, since) {
+  for (const r of requests.get(tabId)?.values() || []) {
+    if (r.at >= since && !r.end && !r.failed && /^(XHR|Fetch)$/.test(r.type) && Date.now() - r.at < 5000) return true;
+  }
+  return false;
+}
+
+/** Nothing is on its way and nothing was for half a second. */
+export function networkIdle(tabId) {
+  let last = 0;
+  for (const r of requests.get(tabId)?.values() || []) {
+    // Documents: the tab says when it has loaded, and frames of other websites never report back.
+    if (/^(WebSocket|EventSource|Media|Ping|Document)$/.test(r.type)) continue;
+    if (!r.done && Date.now() - r.at < 15_000) return false;
+    last = Math.max(last, r.done || 0);
+  }
+  return Date.now() - last > 500;
+}
+
+/** What went wrong in a tab since `since` (wall clock): errors in the console, failed requests. */
+export function problemsSince(tabId, since) {
+  const out = [];
+  for (const e of logs.get(tabId) || []) {
+    // (Chrome logs failed requests too; they are in the list below.)
+    if (e.level === 'error' && e.ts >= since && !/^Failed to load resource/.test(e.text)) out.push(e.text.split('\n')[0].slice(0, 200));
+  }
+  for (const r of requests.get(tabId)?.values() || []) {
+    if (r.at < since || (!r.failed && !(r.status >= 400)) || r.failed === 'canceled') continue;
+    out.push(`${r.method} ${r.failed || r.status} ${cleanUrl(r.url)} (request ${r.n})`);
+  }
+  return out;
+}
+
 chrome.debugger.onDetach.addListener((src) => {
   clearTimeout(attached.get(src.tabId));
   attached.delete(src.tabId);
@@ -195,13 +290,18 @@ chrome.debugger.onEvent.addListener((src, method, p) => {
   } else if (method === 'Page.javascriptDialogClosed') {
     dialogs.delete(tabId);
   } else if (method === 'Network.requestWillBeSent') {
-    noteRequest(tabId, p.requestId, { method: p.request?.method, url: p.request?.url, type: p.type, start: p.timestamp });
+    noteRequest(tabId, p.requestId, {
+      method: p.request?.method, url: p.request?.url, type: p.type, start: p.timestamp, end: undefined, done: 0,
+      sent: p.request?.headers, body: p.request?.postData?.slice(0, 20_000), by: p.initiator?.url || p.initiator?.stack?.callFrames?.[0]?.url,
+    });
   } else if (method === 'Network.responseReceived') {
-    noteRequest(tabId, p.requestId, { status: p.response?.status, mime: p.response?.mimeType, type: p.type, cached: !!p.response?.fromDiskCache });
+    noteRequest(tabId, p.requestId, { status: p.response?.status, mime: p.response?.mimeType, type: p.type, got: p.response?.headers, cached: !!p.response?.fromDiskCache });
   } else if (method === 'Network.loadingFinished') {
-    noteRequest(tabId, p.requestId, { size: p.encodedDataLength, end: p.timestamp });
+    noteRequest(tabId, p.requestId, { size: p.encodedDataLength, end: p.timestamp, done: Date.now() });
   } else if (method === 'Network.loadingFailed') {
-    noteRequest(tabId, p.requestId, { failed: p.canceled ? 'canceled' : p.errorText || 'failed', end: p.timestamp });
+    noteRequest(tabId, p.requestId, { failed: p.canceled ? 'canceled' : p.errorText || 'failed', end: p.timestamp, done: Date.now() });
+  } else if (method === 'Fetch.requestPaused') {
+    answerPaused(tabId, p);
   } else if (method === 'Runtime.consoleAPICalled') {
     const where = p.stackTrace?.callFrames?.[0];
     pushLog(tabId, {
@@ -228,6 +328,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   logs.delete(tabId);
   dialogs.delete(tabId);
   requests.delete(tabId);
+  setups.delete(tabId);
   clearTimeout(attached.get(tabId));
   attached.delete(tabId);
 });
