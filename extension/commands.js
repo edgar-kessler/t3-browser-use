@@ -109,7 +109,10 @@ async function use(p, ctx, need) {
  * before the click lands. Background tabs do not wait.
  */
 async function point(tab, ctx, opts) {
-  const travel = await indicate(tab.id, ctx.session, { busy: true, action: ctx.action, ...opts });
+  const shown = indicate(tab.id, ctx.session, { busy: true, action: ctx.action, ...opts });
+  // Only a click has to know that the pill is out of its way.
+  if (!tab.active && !opts.click) return void shown.catch(() => {});
+  const travel = await shown;
   if (travel && tab.active) await sleep(Math.min(travel, 600));
 }
 
@@ -194,6 +197,7 @@ async function loaded(t, p, ctx, text) {
   // The snapshot starts with title and address.
   if (!p.snapshot || ctx.batch || !may) return out(`${text}: ${describe(t, settings)}${still}`);
   ctx.site = siteOf(urlOf(t));
+  await wake(t);
   return out(`${text}${still}:\n${await look(t.id, ctx, false)}`);
 }
 
@@ -223,14 +227,14 @@ async function fillOne(tab, ctx, f) {
     await point(tab, ctx, { cursor: centre(t.box), box: t.box });
     return { ...t, now: t.chosen };
   }
-  if (t.kind === 'same') return { ...t, now: null };
+  if (t.kind === 'same') return t;
   if (t.kind === 'check') {
     if (!(await tryCdp(tab.id))) await page(tab.id, 'clickFallback', { ...f, ref: t.ref }, t.frameId);
     else {
       await point(tab, ctx, { cursor: { x: t.x, y: t.y }, click: true });
       await mouseClick(tab.id, t);
     }
-    return { ...t, now: null };
+    return t;
   }
   await point(tab, ctx, { cursor: centre(t.box), box: t.box });
   if (await tryCdp(tab.id)) {
@@ -239,7 +243,7 @@ async function fillOne(tab, ctx, f) {
   } else {
     await page(tab.id, 'setValue', { value, append: !!f.append }, t.frameId);
   }
-  return { ...t, now: (await page(tab.id, 'fieldValue', {}, t.frameId)).value };
+  return t;
 }
 
 /** `fields`: {"First name": "Ada", "#city": "Köln"} or [{target, value}, …]. */
@@ -397,6 +401,7 @@ const commands = {
   async type(p, ctx) {
     const tab = await use(p, ctx, 'full');
     const f = await fillOne(tab, ctx, p);
+    f.now ??= f.kind ? null : (await page(tab.id, 'fieldValue', {}, f.frameId)).value;
     let text = `Typed into ${named(f)}` + (f.now === null ? '' : `: ${JSON.stringify(f.now.length > 100 ? f.now.slice(0, 100) + '…' : f.now)}`);
     if (p.submit) {
       await guardDialog(tab.id, () => pressKey(tab.id, 'Enter', keyFallback(tab.id, f.frameId)));

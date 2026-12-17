@@ -163,13 +163,14 @@ export async function openTab(session, url) {
   return tab;
 }
 
-// The tab in front per window, to put it back when a page the agent works on opens a new tab.
-const front = new Map(); // windowId → tabId
+// The tab in front per window and the one before it, to put that back when a page the agent works
+// on opens a new tab.
+const front = new Map(); // windowId → [tabId, the one before]
 chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
-  // Not yet when the tab was just opened by an agent's page: the listener below decides first.
-  setTimeout(() => front.set(windowId, tabId), 300);
+  const now = front.get(windowId)?.[0];
+  if (now !== tabId) front.set(windowId, [tabId, now]);
 });
-chrome.tabs.query({ active: true }).then((tabs) => tabs.forEach((t) => front.has(t.windowId) || front.set(t.windowId, t.id)));
+chrome.tabs.query({ active: true }).then((tabs) => tabs.forEach((t) => front.has(t.windowId) || front.set(t.windowId, [t.id])));
 
 /** Tabs that pages of an agent opened by themselves (a link with target=_blank, window.open). */
 const popups = new Map(); // session id → [tabId]
@@ -186,9 +187,9 @@ chrome.webNavigation.onCreatedNavigationTarget.addListener(async ({ sourceTabId,
   if (!session || session.tabs.has(tabId) || !atWork.has(session.id)) return;
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab) return;
-  const before = front.get(tab.windowId);
+  const before = front.get(tab.windowId)?.find((id) => id !== tab.id);
   // The user keeps looking at what they were looking at, unless that is the agent's page.
-  if (tab.active && before !== undefined && before !== sourceTabId && before !== tab.id) {
+  if (tab.active && before !== undefined && before !== sourceTabId) {
     chrome.tabs.update(before, { active: true }).catch(() => {});
   }
   session.tabs.add(tab.id);

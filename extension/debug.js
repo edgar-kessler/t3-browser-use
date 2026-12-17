@@ -142,10 +142,10 @@ export async function profileText(tabId, during) {
   const nodes = new Map();
   const running = new Map(); // profile → the function of its last sample
   let busy = 0;
-  // In order of time: a chunk names functions that later ones refer to.
-  for (const e of events.filter((x) => x.name === 'ProfileChunk' && x.pid === pid).sort((a, b) => a.ts - b.ts)) {
+  const chunks = events.filter((x) => x.name === 'ProfileChunk' && x.pid === pid).sort((a, b) => a.ts - b.ts);
+  for (const e of chunks) for (const n of e.args.data.cpuProfile?.nodes || []) nodes.set(`${e.id}/${n.id}`, n.callFrame);
+  for (const e of chunks) {
     const { cpuProfile = {}, timeDeltas = [] } = e.args.data;
-    for (const n of cpuProfile.nodes || []) nodes.set(`${e.id}/${n.id}`, n.callFrame);
     (cpuProfile.samples || []).forEach((id, i) => {
       // A delta is the time since the sample before: it belongs to that one.
       const f = running.get(e.id);

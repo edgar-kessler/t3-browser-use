@@ -13,7 +13,7 @@ node -e '
   delete m.key;
   fs.writeFileSync(f, JSON.stringify(m, null, 2) + "\n");
 ' "$out/extension/manifest.json"
-rm -f "$out/extension/icons/icon.svg"
+rm -f "$out/extension/icons/"*.svg
 version=$(node -p 'require(process.argv[1]).version' "$out/extension/manifest.json")
 (cd "$out/extension" && zip -qr "../t3-browser-use-extension-$version.zip" .)
 echo "$out/t3-browser-use-extension-$version.zip"

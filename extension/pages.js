@@ -72,13 +72,13 @@ export async function page(tabId, fn, args = {}, frameId = 0) {
     return ask();
   };
   // Chrome may put a tab in a collapsed group back to sleep at any moment, and a sleeping page
-  // runs nothing. While the answer is outstanding, say every few seconds that the page is in use
+  // runs nothing. While the answer is outstanding, keep saying that the page is in use
   // (the call itself is not repeated: it would act twice).
   let wakes = 0;
   const nudge = setInterval(async () => {
-    if (++wakes > 6) clearInterval(nudge);
+    if (++wakes > 25) clearInterval(nudge);
     else if (await tryCdp(tabId)) cdp(tabId, 'Page.setWebLifecycleState', { state: 'active' }).catch(() => {});
-  }, 3000);
+  }, 700);
   let timer;
   try {
     // A page that is stuck all the same (an endless script) must not hold the agent forever.
