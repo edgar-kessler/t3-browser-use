@@ -24,6 +24,10 @@ Code, Codex, Cursor und andere).
 - **Dateien in beide Richtungen.** Der Agent lädt eigene Dateien hoch (Feld, Knopf, Hineinziehen,
   Einfügen), lädt herunter, was du angemeldet herunterladen kannst, und speichert Seiten als PDF
   oder Bild.
+- **Meldet sich mit deinen gespeicherten Konten an.** Der Agent fragt, welches Konto, und meldet
+  sich damit im Hintergrund an. Das Passwort trägt Chrome ein, in den Antworten an den Agenten
+  steht es nie. Nenne den ganzen Namen, wie er gespeichert ist; auflisten darf eine Erweiterung
+  deine Konten nicht. Oder du wählst selbst in Chromes Liste, dafür kommt die Seite nach vorn.
 - **Viele Schritte in einem Aufruf.** Formular ausfüllen, klicken, warten, nachsehen: ein Aufruf,
   eine Antwort, und die sagt, was sich auf der Seite geändert hat.
 - **Gemacht fürs Programmieren.** Der Agent testet, was er gerade gebaut hat: Konsole, Netzwerk mit
@@ -94,7 +98,7 @@ kann sich selbst etwas erlauben. Mehr dazu: [docs/security.md](docs/security.md)
 ## Werkzeuge
 
 Sieben Werkzeuge: `open`, `act`, `snapshot`, `screenshot`, `evaluate`, `debug`, `tabs`. Alles, was
-ein Agent darüber liest, sind etwa 6.500 Zeichen (rund 1.600 Tokens); Version 0.1 hatte 24
+ein Agent darüber liest, sind etwa 6.900 Zeichen (rund 1.700 Tokens); Version 0.1 hatte 24
 Werkzeuge und 17.600 Zeichen.
 
 ```json

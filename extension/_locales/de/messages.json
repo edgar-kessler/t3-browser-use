@@ -308,6 +308,12 @@
   "actDownload": {
     "message": "Lädt herunter"
   },
+  "actLogin": {
+    "message": "Meldet sich an"
+  },
+  "actChoose": {
+    "message": "Wähl ein Konto in der Liste"
+  },
   "actUpload": {
     "message": "Fügt Dateien hinzu"
   },

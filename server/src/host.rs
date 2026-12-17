@@ -166,9 +166,26 @@ pub fn run(origin: &str) -> ExitCode {
     to_chrome(&origin, &shared, &chrome, &wake_rx)
 }
 
+/// The path of the app in front (Mac only: elsewhere programs cannot put another one in front).
+fn front_app() -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let ask = |args: &[&str]| {
+        let out = std::process::Command::new("lsappinfo").args(args).stdin(Stdio::null()).output().ok()?;
+        String::from_utf8(out.stdout).ok()
+    };
+    let id = ask(&["front"])?;
+    let info = ask(&["info", "-only", "bundlepath", id.trim()])?;
+    let path = info.split_once("bundle path=\"")?.1.split_once('"')?.0;
+    path.ends_with(".app").then(|| path.to_string())
+}
+
 /// Chrome → broker. Ends the process when Chrome closes the pipe.
 fn from_chrome(shared: &Shared, chrome: &ToChrome, wake: &Sender<Wake>) {
     let mut stdin = io::stdin().lock();
+    // The app in front before a sign-in page came to the front.
+    let mut before = None;
     while let Some(text) = read_frame(&mut stdin) {
         let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
         match v.get("type").and_then(Value::as_str) {
@@ -179,6 +196,15 @@ fn from_chrome(shared: &Shared, chrome: &ToChrome, wake: &Sender<Wake>) {
             Some("host") => {
                 if v.get("cmd").and_then(Value::as_str) == Some("reconnect") {
                     let _ = wake.send(Wake::Reconnect);
+                }
+                match v.get("front").and_then(Value::as_str) {
+                    Some("remember") => before = front_app(),
+                    Some("back") => {
+                        if let Some(app) = before.take() {
+                            let _ = std::process::Command::new("open").arg("-a").arg(app).stdin(Stdio::null()).status();
+                        }
+                    }
+                    _ => {}
                 }
                 if let Some(on) = v.get("autoUpdate").and_then(Value::as_bool) {
                     let _ = update::set_automatic(on);

@@ -30,6 +30,8 @@ Code, Codex, Cursor and others).
   who is working, pause and resume per chat.
 - **Files both ways.** The agent uploads its own files (field, button, drag and drop, paste),
   downloads what you can download while signed in, and saves pages as PDF or picture.
+- **Signs in with your saved accounts.** The agent asks which account, then signs in with it, in
+  the background. Chrome fills in the password; the agent's answers never contain it.
 - **Many steps in one call.** Fill a form, click, wait, look: one call, one answer that says what
   changed on the page.
 - **Made for building.** The agent tests what it just wrote: console, network with bodies, page
@@ -102,14 +104,14 @@ right away; remove the rule if you do not want that.
 | --- | --- |
 | Blocked | nothing |
 | Read only | open the page, read it, scroll, take screenshots, read console and network |
-| Full access | also click, type, press keys, upload and download files, run scripts, answer dialogs |
+| Full access | also click, type, press keys, sign in with a saved account, upload and download files, run scripts, answer dialogs |
 
 Only the popup and the options page can approve anything. An agent cannot approve itself, and
 neither can a web page.
 
 ## Tools
 
-Seven tools. Everything an agent reads about them is about 6,500 characters (roughly 1,600
+Seven tools. Everything an agent reads about them is about 6,900 characters (roughly 1,700
 tokens); version 0.1 had 24 tools and 17,600 characters.
 
 | Tool | What it does |
@@ -144,8 +146,8 @@ tokens); version 0.1 had 24 tools and 17,600 characters.
 
 A target is a ref (`a37`), visible text (`Continue`), a CSS selector (`#save`) or a place
 (`@120,340`). Steps wait for their target, reach into frames and shadow DOM, and stop at the first
-failure. Verbs: `click` `type` `fill` `press` `select` `hover` `scroll` `drag` `upload` `download` `wait`
-`dialog` `navigate` `open` `snapshot` `screenshot` `evaluate` `debug`.
+failure. Verbs: `click` `type` `fill` `press` `select` `hover` `scroll` `drag` `upload` `download` `login`
+`wait` `dialog` `navigate` `open` `snapshot` `screenshot` `evaluate` `debug`.
 
 The same checkout form, filled in and sent, on both versions: 9 calls and 6,700 characters with
 0.1, 2 calls and 2,500 characters with 0.2.
@@ -187,6 +189,11 @@ t3-browser-use mcp ──┤→ broker on 127.0.0.1:47911 (the first process; ot
 
 ## Good to know
 
+- **Signing in.** Say the whole name as it is saved: *"sign in as ada@example.com"*. Extensions
+  cannot list your saved accounts, so the agent has to know the name; or it lets you choose in
+  Chrome's own list, for which the page comes to the front. That is also the way for pages whose
+  form is only a password field, and when Chrome asks for Touch ID before it fills in passwords.
+  Forms inside a frame, codes and passkeys stay with you.
 - **Chrome's debugging bar.** While an agent works, Chrome shows "T3 Browser Use started
   debugging this browser". That is Chrome's notice for the way real clicks and typing reach a
   page. It disappears two minutes after the agent's last action.

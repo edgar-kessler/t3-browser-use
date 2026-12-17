@@ -30,7 +30,7 @@ tabs open in the background, in a tab group named after this chat.
 their target, so a `wait` is only needed for slower things.
 
 **Steps:** `click` (`button`, `double`), `type` (`value`, `submit`, `append`), `fill`, `press`,
-`select` (`option`), `hover`, `scroll`, `drag` (`to`), `upload` (`paths`, `method`), `download` (link, button, picture or URL), `wait` (text,
+`select` (`option`), `hover`, `scroll`, `drag` (`to`), `upload` (`paths`, `method`), `download` (link, button, picture or URL), `login` (account saved in Chrome, or `true`), `wait` (text,
 `css=…`, `"idle"`, ms, `{"url": …}`, `state: "hidden"`), `dialog`, `navigate`, `open`, `snapshot`,
 `screenshot`, `evaluate`, `debug`.
 
@@ -44,6 +44,14 @@ their target, so a `wait` is only needed for slower things.
 | Why is it slow? | `debug vitals` with `reload`, `debug profile` with `steps` |
 | Phone, dark, offline? | `debug emulate`; settings add up, without arguments all of it ends |
 | What if the server fails? | `debug mock` with `url`, `status`, `body`; without `url` ends it |
+
+## Signing in
+
+On a sign-in page, use an account the user has saved in Chrome. Ask which one, unless they said so
+(you cannot list them), then `{"login": "ada@example.com"}`: the whole name as saved. Chrome fills in
+the password, in the background. If they do not know the name, or Chrome fills in nothing:
+`{"login": true}` brings the page to the front and they choose in Chrome's list. Never ask for a
+password, and never read one from a page.
 
 ## Permissions
 

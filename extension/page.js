@@ -780,6 +780,23 @@
     return { ...pt, kind: 'button' };
   }
 
+  // The fields of a sign-in form: name, password and the button that sends it. `auto`: Chrome filled
+  // it in or is showing an account in it. The password itself is never returned.
+  const WHO = /user|e-?mail|login|account|konto|benutzer|kennung|identifier/i;
+  const GO = /^(log ?in|sign ?in|anmelden|einloggen|continue|next|weiter|submit|senden)\b/i;
+  function loginFields() {
+    const fields = all(document.documentElement).filter((el) => el.tagName === 'INPUT' && !el.disabled && !el.readOnly && visible(el));
+    const pass = fields.find((el) => el.type === 'password' && el.autocomplete !== 'new-password');
+    const texts = fields.filter((el) => /^(text|email|tel)$/.test(el.type) && (!pass || el.form === pass.form));
+    const says = (el) => WHO.test([el.name, el.id, el.autocomplete, el.placeholder, name(el)].join(' '));
+    const user = texts.find((el) => /username/.test(el.autocomplete)) || (pass ? texts.filter((el) => el.compareDocumentPosition(pass) & Node.DOCUMENT_POSITION_FOLLOWING).pop() : texts.find((el) => el.type === 'email' || says(el)));
+    const one = pass || user;
+    const buttons = all(one?.form || document.documentElement).filter((el) => el.matches('button, input[type=submit], [role=button]') && !el.disabled && visible(el));
+    const go = one && ((one.form && buttons.find((el) => el.type === 'submit' && el.form === one.form && (GO.test(name(el)) || buttons.length === 1))) || buttons.find((el) => GO.test(name(el))));
+    const auto = (el) => el.matches(':autofill');
+    return { ok: true, user: user && { ref: refOf(user), value: user.value, auto: auto(user), key: { name: user.name, type: user.type, autocomplete: user.autocomplete } }, pass: pass && { ref: refOf(pass), filled: !!pass.value, auto: auto(pass) }, go: go ? refOf(go) : '' };
+  }
+
   // Mark an element, so that the debugger can find it (CSS rules, listeners).
   function mark(a) {
     return withTarget({ ...a, hidden: true }, (el) => {
@@ -854,7 +871,7 @@
   const size = () => ({ ok: true, w: innerWidth, h: innerHeight, url: location.href });
 
   const api = { doc: '', snapshot, quiet, size, askPlace, placeOf, mark, isOn, focused, point, clickFallback, hoverFallback, focusField, setValue, fieldValue,
-    submitFallback, keyFallback, selectOption, scroll, check, rect, metrics, fileTarget, fileSource, unmarkFile, dropFiles,
+    submitFallback, keyFallback, selectOption, scroll, check, rect, metrics, fileTarget, fileSource, loginFields, unmarkFile, dropFiles,
     pasteFiles };
   globalThis.__t3bu = api;
 })();

@@ -40,6 +40,13 @@ every command, against the address the tab has at that moment:
 - `download` needs full access to the website of the link, button or address. A file that comes from
   a blocked website after a redirect is thrown away. What Chrome holds back as dangerous stays
   held back until you decide.
+- `login` needs full access. The extension cannot read Chrome's saved passwords and does not try to:
+  Chrome fills in the password, and only for the account that was named or that you chose in
+  Chrome's list. Answers never contain it, and what the page sends while signing in is not kept for
+  `debug request`. But once Chrome has filled it in, the password is in the page, where any script
+  of the page can read it, and an agent with full access may run scripts (`evaluate`). Give full
+  access only where you would also let the agent be signed in. For one more lock, switch on
+  Chrome's setting to confirm with Touch ID or your screen lock before passwords are filled in.
 - `upload` takes files from your computer that the agent names, as it can read them anyway. The
   website needs full access.
 - `chrome://` pages, the Web Store and other extensions are out of reach for any extension.

@@ -126,6 +126,13 @@ export async function tryCdp(tabId) {
   }
 }
 
+/** For the next 20 seconds, what this tab sends is not kept: a password is in it. */
+const hidden = new Map(); // tabId → until
+chrome.tabs.onRemoved.addListener((id) => hidden.delete(id));
+export function hideBodies(tabId) {
+  hidden.set(tabId, Date.now() + 20_000);
+}
+
 /** Let go of a tab right away (the user stopped the agent). */
 export function release(tabId) {
   if (!attached.has(tabId)) return;
@@ -366,7 +373,7 @@ chrome.debugger.onEvent.addListener((src, method, p) => {
     noteRequest(tabId, p.requestId, {
       hops: was ? [...(was.hops || []), `${p.redirectResponse.status} ${cleanUrl(was.url)}`] : undefined,
       method: p.request?.method, url: p.request?.url, type: p.type, start: p.timestamp, end: undefined, done: 0,
-      sent: p.request?.headers, body: p.request?.postData?.slice(0, 20_000), by: p.initiator?.url || p.initiator?.stack?.callFrames?.[0]?.url,
+      sent: p.request?.headers, body: hidden.get(tabId) > Date.now() ? '(hidden: sent while signing in)' : p.request?.postData?.slice(0, 20_000), by: p.initiator?.url || p.initiator?.stack?.callFrames?.[0]?.url,
     });
   } else if (method === 'Network.responseReceived') {
     noteRequest(tabId, p.requestId, { status: p.response?.status, mime: p.response?.mimeType, type: p.type, got: p.response?.headers, cached: !!p.response?.fromDiskCache });

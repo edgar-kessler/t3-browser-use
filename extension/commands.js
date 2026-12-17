@@ -11,6 +11,7 @@ import { busySince, cdp, cleanUrl, dialogNote, dialogs, guardDialog, networkIdle
 import { consoleText, emulateText, inspectText, markedNode, mockText, networkText, profileText, requestText, storageText, vitalsText } from './debug.js';
 import { alive, done, idle, indicate, step, veil } from './indicator.js';
 import { pressKey } from './keys.js';
+import { login } from './login.js';
 import { aim, arrive, childFrames, hasTarget, onTarget, page, readPage, settle, waitLoad } from './pages.js';
 import { getSession, noteAction, openTab, ownerOf, setSelected, takePopups, touchSession, working } from './sessions.js';
 import { covers, levelFor, loadSettings, parseSite, siteOf } from './settings.js';
@@ -69,7 +70,7 @@ async function allow(tab, ctx, need, ownNeed = need) {
 // What the pill on the page says while a command runs.
 const ACTIONS = {
   click: 'actClick', type: 'actType', fill_form: 'actType', press_key: 'actKey', select_option: 'actSelect',
-  hover: 'actHover', drag: 'actDrag', upload_file: 'actUpload', download: 'actDownload', evaluate: 'actScript', scroll: 'actScroll',
+  hover: 'actHover', drag: 'actDrag', upload_file: 'actUpload', download: 'actDownload', login: 'actLogin', evaluate: 'actScript', scroll: 'actScroll',
   snapshot: 'actRead', console_logs: 'actRead', network_requests: 'actRead', screenshot: 'actLook',
   wait_for: 'actWait', navigate: 'actLoad', open: 'actLoad', debug: 'actRead',
 };
@@ -265,7 +266,7 @@ function fieldList(fields) {
 const VERBS = {
   click: ['click', 'target'], type: ['type', 'target'], fill: ['fill_form', 'fields'], press: ['press_key', 'key'],
   select: ['select_option', 'target'], hover: ['hover', 'target'], scroll: ['scroll', 'target'], drag: ['drag', 'target'],
-  upload: ['upload_file', 'target'], download: ['download', 'target'], wait: ['wait_for', 'target'], dialog: ['handle_dialog', 'accept'], navigate: ['navigate', 'url'],
+  upload: ['upload_file', 'target'], download: ['download', 'target'], login: ['login', 'account'], wait: ['wait_for', 'target'], dialog: ['handle_dialog', 'accept'], navigate: ['navigate', 'url'],
   open: ['open', 'url'], snapshot: ['snapshot', 'area'], screenshot: ['screenshot', 'target'], evaluate: ['evaluate', 'script'], debug: ['debug', 'what'],
 };
 const READS = /^(snapshot|screenshot|evaluate|debug|download)$/;
@@ -812,6 +813,24 @@ const commands = {
     dialogs.delete(tab.id);
     const what = d ? `${d.type} ${JSON.stringify(d.message || '')}` : 'the dialog';
     return plain(`${accept ? 'Accepted' : 'Dismissed'} ${what}${p.text !== undefined ? ` with ${JSON.stringify(String(p.text))}` : ''}.`);
+  },
+
+  /** Sign in with an account the user has saved in Chrome. */
+  async login(p, ctx) {
+    const tab = await use(p, ctx, 'full');
+    if (!(await tryCdp(tab.id))) throw new Error('login needs the debugger.');
+    const r = await login(tab, {
+      account: typeof p.account === 'string' ? p.account.trim() : '',
+      timeoutMs: ctx.timeoutMs,
+      click: async (ref) => {
+        const at = await onTarget(tab, ctx, 'point', { ref });
+        await point(tab, ctx, { cursor: { x: at.x, y: at.y }, click: true });
+        await mouseClick(tab.id, at);
+      },
+      choosing: () => indicate(tab.id, ctx.session, { busy: false, action: chrome.i18n.getMessage('actChoose') }).catch(() => {}),
+    });
+    if (r.waiting) throw new Error(r.text);
+    return withSnapshot(tab.id, p, r.text, ctx);
   },
 
   /** Save a file through the user's Chrome, signed in as they are, and say where it is. */

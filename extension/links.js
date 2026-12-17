@@ -249,6 +249,15 @@ export function reconnect(force = false) {
   connectManual();
 }
 
+/** Only the program knows which other app is in front; on a Mac it can put that one back there. */
+export async function rememberFront() {
+  nativePort?.postMessage({ type: 'host', front: 'remember' });
+  await new Promise((r) => setTimeout(r, 120));
+}
+export function bringBack() {
+  nativePort?.postMessage({ type: 'host', front: 'back' });
+}
+
 /** The daily update: the program on this computer makes it, and remembers the choice. */
 export function setAutoUpdate(on) {
   nativePort?.postMessage({ type: 'host', autoUpdate: on });

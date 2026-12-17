@@ -57,6 +57,13 @@ function readableUrl(u) {
   const q = [...url.searchParams].map(([k, v]) => `${k}=${SECRET_KEY.test(k) || v.length > 60 ? '…' : v}`).join('&');
   return `${url.origin}${url.pathname}${q ? `?${q}` : ''}`;
 }
+/** A request body (form, JSON or multipart) without the values of password fields. */
+export function withoutPasswords(body) {
+  return body
+    .replace(/((?:^|&)[^=&]*(?:passw|pwd|kennwort|passcode)[^=&]*=)[^&]*/gi, '$1…')
+    .replace(/("[^"]*(?:passw|pwd|kennwort|passcode)[^"]*"\s*:\s*)"(?:[^"\\]|\\.)*"/gi, '$1"…"')
+    .replace(/(name="[^"]*(?:passw|pwd|kennwort|passcode)[^"]*"\r?\n\r?\n)[^\r\n]*/gi, '$1…');
+}
 const DULL = /^(sec-|keep-alive|transfer-encoding|accept|user-agent|upgrade-insecure|priority|referer|connection|date|server|vary|via|alt-svc|nel|report-to|x-powered-by|strict-transport|:)/i;
 function headerLines(h) {
   return Object.entries(h || {})
@@ -74,7 +81,7 @@ export async function requestText(tabId, p) {
   const got = headerLines(r.got);
   if (r.hops) parts.push(`redirected: ${r.hops.join(' → ')}`);
   if (sent) parts.push('request headers:', sent);
-  if (r.body) parts.push('request body:', cut(r.body, max));
+  if (r.body) parts.push('request body:', cut(withoutPasswords(r.body), max));
   if (got) parts.push('response headers:', got);
   const body = await cdp(tabId, 'Network.getResponseBody', { requestId: r.id }).catch(() => null);
   if (!body) parts.push('(response body no longer available)');

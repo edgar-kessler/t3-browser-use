@@ -138,6 +138,7 @@ const MORE = `<!doctype html><title>More</title><h1>More</h1><label>Day <input i
 <button onclick="alert('Stop here')">Alert</button>`;
 const SPOT = `<!doctype html><title>Spot</title><p>Still there</p><button style="position:absolute;left:100px;top:90px;width:20px;height:16px;overflow:hidden;font-size:9px" onclick="document.title='x';this.textContent='hit'">Dot</button>`;
 const SHOP = `<!doctype html><title>Shop</title><h1>Shop</h1><button id="buy" onclick="this.textContent='Bought'">Buy now</button>`;
+const signins = []; // what the sign-in page got
 const sitePort = await freePort();
 const site = createServer((req, res) => {
   const host = (req.headers.host || '').split(':')[0];
@@ -162,6 +163,21 @@ const site = createServer((req, res) => {
     return res.end();
   }
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  if (req.url.startsWith('/signin')) {
+    let body = '';
+    req.on('data', (d) => (body += d)).on('end', () => {
+      const q = new URLSearchParams(body);
+      const [who, key] = [q.get('email'), q.get('password')];
+      if (key) signins.push(`${who} ${key}`);
+      const form = (inner) => `<!doctype html><title>Sign in</title><h1>Sign in</h1>${key ? '<p>Wrong password</p>' : ''}<form method="post" action="${req.url}">${inner}<button>Sign in</button></form>`;
+      const user = '<label>E-mail <input name="email" autocomplete="username" style="width:300px"></label>';
+      const pass = '<label>Password <input name="password" type="password" autocomplete="current-password" style="width:300px"></label>';
+      if (key && key === `pw-${who?.split('@')[0]}`) return res.end(`<!doctype html><title>Account</title><h1>Welcome ${who}</h1>`);
+      if (!req.url.includes('two-steps')) return res.end(form(user + pass));
+      res.end(who ? form(`<input name="email" autocomplete="username" value="${who}" readonly style="position:absolute;opacity:0">${pass}`) : form(user));
+    });
+    return;
+  }
   if (req.url.startsWith('/inner')) return res.end(INNER);
   if (req.url.startsWith('/more')) return res.end(MORE);
   if (req.url.startsWith('/spot')) return res.end(SPOT);
@@ -272,6 +288,9 @@ const browser = spawn(
     '--window-size=1200,900',
     // The checks read the English texts of the popup.
     '--lang=en-US',
+    // Saved accounts for the sign-in checks, without the keychain of this computer.
+    '--use-mock-keychain',
+    '--password-store=basic',
     // Websites for the permission checks; they all end at the local test server.
     '--host-resolver-rules=MAP *.test 127.0.0.1',
     `${base}/user.html`,
@@ -628,6 +647,56 @@ check(r.error && r.text.includes('no download started'), 'download: says when no
 r = await a.raw('screenshot', { path: join(tmp, 'page.pdf') });
 check(!r.error && readFileSync(join(tmp, 'page.pdf')).subarray(0, 5).toString() === '%PDF-', 'screenshot: the page as PDF', r.text);
 check((await frontTab()) === front, "after all of this the user's page is still in front", await frontTab());
+
+// ---------------------------------------------------------------- signing in with saved accounts
+
+const { result: pmTarget } = await send('Target.createTarget', { url: 'chrome://password-manager/passwords', background: true });
+const pm = await attach(pmTarget.targetId);
+await until(() => pm.evaluate(`!!chrome.passwordsPrivate`).catch(() => false));
+for (const who of ['anna', 'ben', 'ben.long', 'cora']) {
+  const of = `${who}@shop.example`;
+  await pm.evaluate(`chrome.passwordsPrivate.addPassword({ url: '${base}/signin', username: '${of}', password: 'pw-${who}', note: '', useAccountStore: false })`);
+}
+await send('Target.closeTarget', { targetId: pmTarget.targetId });
+for (const [account, full, path] of [['cora@shop.example', 'cora', '/signin'], ['ben@shop.example', 'ben', '/signin'], ['ben.long@shop.example', 'ben.long', '/signin'], ['anna@shop.example', 'anna', '/signin?two-steps']]) {
+  signins.length = 0;
+  r = await a.raw('act', { steps: [{ open: `${base}${path}` }, { login: account }] });
+  check(!r.error && r.text.includes(`Welcome ${full}@shop.example`) && signins.join() === `${full}@shop.example pw-${full}`, `login: ${account} at ${path}`, `${r.text}\nsent: ${signins}`);
+  check(!r.text.includes('pw-') && !['anna', 'ben', 'ben.long', 'cora'].some((x) => x !== full && r.text.includes(`${x}@`)), 'login: no password and no other account in the answer', r.text);
+  check((await frontTab()) === front, 'login: in the background', await frontTab());
+}
+r = await a.raw('debug', { what: 'network', filter: 'signin' });
+for (const id of [...r.text.matchAll(/^\s*(\d+) POST/gm)].map((m) => Number(m[1]))) {
+  const q = await a.raw('debug', { what: 'request', id });
+  check(q.text.includes('hidden') && !q.text.includes('pw-'), 'login: what was sent is not shown', q.text);
+}
+signins.length = 0;
+r = await a.raw('act', { steps: [{ open: `${base}/signin` }, { login: 'zoe@shop.example' }] });
+check(r.error && r.text.includes('no password for') && !signins.length, 'login: an account that is not saved is not replaced by another one', `${r.text}\nsent: ${signins}`);
+r = await a.raw('act', { steps: [{ open: `${base}/two.html` }, { login: true }] });
+check(r.error && r.text.includes('no sign-in form'), 'login: says when there is nothing to sign in to', r.text);
+// The user chooses: the list is open, somebody takes the second entry.
+const choosing = a.raw('act', { steps: [{ open: `${base}/signin?choose` }, { login: true }] });
+check(await until(async () => (await overlay('/signin?choose'))?.action.match(/Choose|Wähl/), 15_000), 'login: the page tells the user to choose');
+{
+  const { result } = await send('Target.getTargets');
+  const p = await attach(result.targetInfos.find((t) => t.type === 'page' && t.url.endsWith('/signin?choose')).targetId);
+  const key = async (name, code) => {
+    for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code }, p.sessionId);
+  };
+  // While an entry of the list is selected, Chrome shows it in the field. The list takes its time to open.
+  const shown = await until(async () => {
+    await key('ArrowDown', 40);
+    await sleep(700);
+    return p.evaluate(`document.activeElement.matches(':autofill')`);
+  }, 30_000);
+  check(shown, "login: Chrome's list of accounts is open");
+  if (shown) await key('Enter', 13);
+  await p.detach();
+}
+r = await choosing;
+check(!r.error && /Filled in the saved account \S+@shop\.example/.test(r.text) && r.text.includes('Welcome') && signins.length === 1, 'login: the user chooses, the agent goes on', `${r.text}\nsent: ${signins}`);
+check((await frontTab()) === front, "login: afterwards the user's page is in front", await frontTab());
 
 // ---------------------------------------------------------------- many steps in one call, frames, debugging
 
