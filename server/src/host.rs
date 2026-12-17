@@ -129,9 +129,17 @@ pub fn run(origin: &str) -> ExitCode {
     {
         // Shows the broker that this side is alive (it drops silent connections).
         let shared = shared.clone();
+        let installed = || std::fs::read(config::home().join("extension").join("manifest.json")).ok();
+        let at_start = installed();
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_secs(20));
+                // `setup` has installed another version: make room. The extension connects again,
+                // Chrome starts the new program, and that one tells the extension to reload.
+                let now = installed();
+                if now.is_some() && now != at_start {
+                    std::process::exit(0);
+                }
                 if let Some(w) = shared.broker.lock().unwrap().as_mut() {
                     let _ = w.send_text(r#"{"type":"ping"}"#);
                 }
