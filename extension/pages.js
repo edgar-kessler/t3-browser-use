@@ -81,8 +81,10 @@ export async function page(tabId, fn, args = {}, frameId = 0) {
   }, 700);
   let timer;
   try {
-    // A page that is stuck all the same (an endless script) must not hold the agent forever.
-    const out = await Promise.race([call(), new Promise((r) => (timer = setTimeout(() => r('stuck'), 20_000)))]);
+    // A page that is stuck all the same (an endless script) must not hold the agent forever, and
+    // one of its frames even less.
+    const out = await Promise.race([call(), new Promise((r) => (timer = setTimeout(() => r('stuck'), frameId ? 6000 : 20_000)))]);
+    if (out === 'stuck' && frameId) throw new Error('A frame in the page does not answer. Try again.');
     if (out === 'stuck') throw new Error('The page did not answer within 20 s (busy, or put to sleep by Chrome). Try again; navigate to "reload" if it stays that way.');
     if (!out || out === 'absent') throw new Error('The page did not answer (still loading or navigating?). Try again.');
     if (!out.ok) throw new PageError(out);
@@ -95,20 +97,25 @@ export async function page(tabId, fn, args = {}, frameId = 0) {
 
 // ---------------------------------------------------------------- frames
 
+/** Run something in one frame; null when it does not answer soon (Chrome lets frames sleep). */
+const inFrame = (tabId, frameId, what) =>
+  Promise.race([
+    chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, injectImmediately: true, ...what }).then(([r]) => r?.result ?? true, () => null),
+    sleep(2000).then(() => null),
+  ]);
+
 /**
  * The visible frames inside the page, largest first: {frameId, site, own}. `own`: the frame has
  * no website of its own (about:blank, srcdoc) or the page's, so the page's permission covers it.
  */
 export async function childFrames(tabId, pageSite) {
-  const found = await chrome.scripting
-    .executeScript({
-      target: { tabId, allFrames: true },
-      injectImmediately: true,
-      func: () => ({ w: innerWidth, h: innerHeight, url: location.href, doc: globalThis.__t3bu?.doc || '' }),
-    })
-    .catch(() => []);
+  const all = (await chrome.webNavigation.getAllFrames({ tabId }).catch(() => null)) || [];
+  const about = () => ({ w: innerWidth, h: innerHeight, url: location.href, doc: globalThis.__t3bu?.doc || '' });
+  const found = await Promise.all(
+    all.filter((f) => f.frameId !== 0).slice(0, 40).map(async ({ frameId }) => ({ frameId, result: await inFrame(tabId, frameId, { func: about }) })),
+  );
   return found
-    .filter((f) => f.frameId !== 0 && f.result && f.result.w >= 40 && f.result.h >= 24)
+    .filter((f) => f.result && f.result.w >= 40 && f.result.h >= 24)
     .sort((a, b) => b.result.w * b.result.h - a.result.w * a.result.h)
     .map((f) => {
       const site = siteOf(f.result.url);
@@ -119,10 +126,19 @@ export async function childFrames(tabId, pageSite) {
 /** Where a frame's top left corner is in the window. */
 async function placeOf(tabId, frameId) {
   // The frames in between have to pass the question on.
-  await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, injectImmediately: true, files: ['page.js'] }).catch(() => {});
-  const token = crypto.randomUUID();
-  await page(tabId, 'askPlace', { token }, frameId);
-  return page(tabId, 'placeOf', { token });
+  const parents = new Map(((await chrome.webNavigation.getAllFrames({ tabId })) || []).map((f) => [f.frameId, f.parentFrameId]));
+  const chain = [];
+  for (let id = frameId; id >= 0 && id !== undefined && chain.length < 20; id = parents.get(id)) chain.push(id);
+  await Promise.all(chain.map((id) => inFrame(tabId, id, { files: ['page.js'] })));
+  for (let again = true; ; again = false) {
+    const token = crypto.randomUUID();
+    await page(tabId, 'askPlace', { token }, frameId);
+    try {
+      return await page(tabId, 'placeOf', { token });
+    } catch (e) {
+      if (!again) throw e; // the question can get lost while the page sleeps or loads
+    }
+  }
 }
 
 /**

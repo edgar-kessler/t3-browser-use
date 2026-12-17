@@ -928,8 +928,8 @@ for (const [page, name] of [[popup, 'popup'], [options, 'options']]) {
 // In a narrow window every rule keeps its website's name, and nothing sticks out.
 await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 900, deviceScaleFactor: 2, mobile: false }, options.sessionId);
 await sleep(200);
-const narrow = JSON.parse(await options.evaluate(`JSON.stringify({ over: document.documentElement.scrollWidth - innerWidth, names: [...document.querySelectorAll('#rules .grow')].map((n) => n.clientWidth) })`));
-check(narrow.over <= 0 && narrow.names.length > 0 && narrow.names.every((w) => w > 100), 'options in a narrow window: nothing cut off', JSON.stringify(narrow));
+const narrow = JSON.parse(await options.evaluate(`JSON.stringify({ over: document.documentElement.scrollWidth - innerWidth, names: [...document.querySelectorAll('#rules .grow')].map((n) => n.clientWidth), cut: [...document.querySelectorAll('button')].filter((b) => b.scrollWidth > b.clientWidth).map((b) => b.textContent) })`));
+check(narrow.over <= 0 && !narrow.cut.length && narrow.names.length > 0 && narrow.names.every((w) => w > 100), 'options in a narrow window: nothing cut off', JSON.stringify(narrow));
 const slim = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true }, options.sessionId);
 if (slim.result?.data) writeFileSync(join(tmp, 'options-narrow.png'), Buffer.from(slim.result.data, 'base64'));
 

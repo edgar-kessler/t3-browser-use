@@ -192,6 +192,8 @@ body.options { padding: 32px 20px 64px; }
   .rule { flex-wrap: wrap; }
   .rule > .grow { flex-basis: 100%; }
   .rule .seg { flex: 1; width: auto; }
+  .rule .seg button { padding: 0 2px; }
+  .rule .seg button::before { margin-right: 4px; }
   .options .card > .row { flex-wrap: wrap; }
   .options .card > .row > input.grow { flex-basis: 100%; }
 }
