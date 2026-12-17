@@ -69,7 +69,7 @@ async function allow(tab, ctx, need, ownNeed = need) {
 // What the pill on the page says while a command runs.
 const ACTIONS = {
   click: 'actClick', type: 'actType', fill_form: 'actType', press_key: 'actKey', select_option: 'actSelect',
-  hover: 'actHover', drag: 'actDrag', upload_file: 'actUpload', evaluate: 'actScript', scroll: 'actScroll',
+  hover: 'actHover', drag: 'actDrag', upload_file: 'actUpload', download: 'actDownload', evaluate: 'actScript', scroll: 'actScroll',
   snapshot: 'actRead', console_logs: 'actRead', network_requests: 'actRead', screenshot: 'actLook',
   wait_for: 'actWait', navigate: 'actLoad', open: 'actLoad', debug: 'actRead',
 };
@@ -265,10 +265,10 @@ function fieldList(fields) {
 const VERBS = {
   click: ['click', 'target'], type: ['type', 'target'], fill: ['fill_form', 'fields'], press: ['press_key', 'key'],
   select: ['select_option', 'target'], hover: ['hover', 'target'], scroll: ['scroll', 'target'], drag: ['drag', 'target'],
-  upload: ['upload_file', 'target'], wait: ['wait_for', 'target'], dialog: ['handle_dialog', 'accept'], navigate: ['navigate', 'url'],
+  upload: ['upload_file', 'target'], download: ['download', 'target'], wait: ['wait_for', 'target'], dialog: ['handle_dialog', 'accept'], navigate: ['navigate', 'url'],
   open: ['open', 'url'], snapshot: ['snapshot', 'area'], screenshot: ['screenshot', 'target'], evaluate: ['evaluate', 'script'], debug: ['debug', 'what'],
 };
-const READS = /^(snapshot|screenshot|evaluate|debug)$/;
+const READS = /^(snapshot|screenshot|evaluate|debug|download)$/;
 
 export function parseStep(step) {
   if (!step || typeof step !== 'object' || Array.isArray(step)) throw new Error(`A step is an object like {"click": "b12"}, not ${JSON.stringify(step)}.`);
@@ -288,6 +288,10 @@ export function parseStep(step) {
     args.to = args.url;
     delete args.url;
   }
+  if (verb === 'download' && /^https?:\/\//i.test(args.target)) {
+    args.url = args.target;
+    delete args.target;
+  }
   if (verb === 'wait') {
     if (typeof args.target === 'number') args.ms = args.target;
     else if (args.target === 'idle') args.idle = true;
@@ -300,6 +304,8 @@ export function parseStep(step) {
   }
   return { verb, method, args, optional: !!optional, main };
 }
+
+const fileSize = (n) => (n > 0 ? (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`) : '');
 
 // ---------------------------------------------------------------- commands
 
@@ -513,6 +519,10 @@ const commands = {
     // Our own indicator does not belong in the picture.
     await veil(tab.id, true);
     try {
+      if (/\.pdf$/i.test(p.path || '')) {
+        const { data } = await cdp(tab.id, 'Page.printToPDF', { printBackground: true });
+        return { image: data, mimeType: 'application/pdf', text: 'The page as PDF.', untrusted: true };
+      }
       const m = await page(tab.id, 'metrics');
       const part = Math.min(1, Math.max(0.1, Number(p.scale) || 1));
       const scale = part / Math.max(1, m.dpr); // picture in CSS pixels: smaller, and coordinates match
@@ -804,6 +814,53 @@ const commands = {
     return plain(`${accept ? 'Accepted' : 'Dismissed'} ${what}${p.text !== undefined ? ` with ${JSON.stringify(String(p.text))}` : ''}.`);
   },
 
+  /** Save a file through the user's Chrome, signed in as they are, and say where it is. */
+  async download(p, ctx) {
+    let { url } = p;
+    let tab = null;
+    let from = null;
+    if (!url) {
+      if (!hasTarget(p)) throw new Error('download needs a link, button or picture as target, or a URL.');
+      tab = await use(p, ctx, 'full');
+      from = await onTarget(tab, ctx, 'fileSource', p);
+      url = from.url;
+    } else if (!/^https?:\/\//i.test(url)) throw new Error('download takes http and https addresses.');
+    if (url && !url.startsWith('data:')) await requireAccess(ctx.session, url, 'full', ctx.timeoutMs);
+    const end = Date.now() + ctx.timeoutMs - 3000;
+    let id;
+    if (url) id = await chrome.downloads.download({ url, saveAs: false });
+    else {
+      let made = null;
+      // The page may start it late (it makes the file first). Only a file of this website counts.
+      const seen = (d) => { if ([d.referrer, d.url, d.finalUrl].some((u) => u && siteOf(u.replace(/^blob:/, '')) === ctx.site) || d.url.startsWith('data:')) made ??= d.id; };
+      chrome.downloads.onCreated.addListener(seen);
+      try {
+        await commands.click({ ...p, snapshot: false }, ctx);
+        for (const stop = Math.min(end, Date.now() + 10_000); made === null && Date.now() < stop; ) await sleep(100);
+      } finally {
+        chrome.downloads.onCreated.removeListener(seen);
+      }
+      if (made === null) throw new Error(`Clicked ${from.desc} [${from.ref}], but no download started within 10 seconds.`);
+      id = made;
+    }
+    for (;;) {
+      const [d] = await chrome.downloads.search({ id });
+      if (!d) throw new Error('The download is gone from the list of Chrome.');
+      // It may have been sent on to another website. Blocked stays blocked.
+      const site = siteOf(d.finalUrl || d.url);
+      if (site !== null && levelFor(await loadSettings(), site).level === 'block') {
+        await chrome.downloads.cancel(id).catch(() => {});
+        await chrome.downloads.removeFile(id).catch(() => {});
+        throw new Error(`The file comes from ${site}, which the user has blocked.`);
+      }
+      if (!/^(safe|accepted|allowlistedByPolicy|deepScannedSafe)$/.test(d.danger)) return plain(`Chrome holds ${d.filename} back (${d.danger}). The user has to keep or discard it in Chrome's downloads.`);
+      if (d.state === 'interrupted') throw new Error(`The download failed (${d.error || 'interrupted'}): ${cleanUrl(d.finalUrl || d.url)}`);
+      if (d.state === 'complete') return plain(`Downloaded ${d.filename} (${fileSize(d.fileSize || d.totalBytes) || 'empty'}${d.mime ? `, ${d.mime}` : ''}).${d.mime === 'text/html' ? ' This is a web page: if you wanted a file, click the button on the page that makes it.' : ''}`);
+      if (Date.now() > end) return plain(`Still downloading ${d.filename || cleanUrl(url)}: ${fileSize(d.bytesReceived) || '0 KB'} of ${fileSize(d.totalBytes) || '?'}. See debug downloads.`);
+      await sleep(150);
+    }
+  },
+
   async downloads(p) {
     const settings = await loadSettings();
     const since = Date.now() - 6 * 3600_000;
@@ -813,12 +870,11 @@ const commands = {
     const skipped = all.length - all.filter((d) => readable(settings, d.referrer || d.finalUrl || d.url)).length;
     const tail = skipped ? `\n(${skipped} more from websites that are not allowed)` : '';
     if (!list.length) return plain(`No downloads in the last 6 hours.${tail}`);
-    const size = (n) => (n > 0 ? (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`) : '');
     return plain(
       list
         .map((d) => {
-          const state = d.state === 'in_progress' ? `downloading ${size(d.bytesReceived)} of ${size(d.totalBytes) || '?'}` : d.state === 'interrupted' ? `failed (${d.error || 'interrupted'})` : 'done';
-          return `${d.filename || '(no file yet)'}  [${state}${d.state === 'complete' ? ', ' + size(d.fileSize || d.totalBytes) : ''}] from ${cleanUrl(d.finalUrl || d.url)}  ${new Date(d.startTime).toLocaleTimeString()}`;
+          const state = d.state === 'in_progress' ? `downloading ${fileSize(d.bytesReceived)} of ${fileSize(d.totalBytes) || '?'}` : d.state === 'interrupted' ? `failed (${d.error || 'interrupted'})` : 'done';
+          return `${d.filename || '(no file yet)'}  [${state}${d.state === 'complete' ? ', ' + fileSize(d.fileSize || d.totalBytes) : ''}] from ${cleanUrl(d.finalUrl || d.url)}  ${new Date(d.startTime).toLocaleTimeString()}`;
         })
         .join('\n') + tail,
     );

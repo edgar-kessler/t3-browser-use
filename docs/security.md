@@ -37,6 +37,11 @@ every command, against the address the tab has at that moment:
   running scripts need full access. Cookies, authorization headers and keys in requests are never
   shown; `storage` lists names and sizes, not values.
 - Downloads are listed only when they come from an allowed website.
+- `download` needs full access to the website of the link, button or address. A file that comes from
+  a blocked website after a redirect is thrown away. What Chrome holds back as dangerous stays
+  held back until you decide.
+- `upload` takes files from your computer that the agent names, as it can read them anyway. The
+  website needs full access.
 - `chrome://` pages, the Web Store and other extensions are out of reach for any extension.
 
 The extension asks Chrome for `webNavigation` to notice which page opened a new tab. It keeps no

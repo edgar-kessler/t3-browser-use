@@ -789,6 +789,16 @@
     });
   }
 
+  // What a link leads to or a picture shows, when it has an address; else the click decides.
+  function fileSource(a) {
+    return withTarget(a, (el) => {
+      const media = el.matches('img, video, audio');
+      const link = el.closest('a[href]');
+      const url = media ? el.currentSrc || el.src : link && !/^\s*(#|javascript:)/i.test(link.getAttribute('href')) ? link.href : '';
+      return { ok: true, url: (media ? /^(https?|data):/i : /^https?:/i).test(url) ? url : '', ref: refOf(el), desc: describe(el) };
+    });
+  }
+
   function unmarkFile(a) {
     all(document.documentElement).find((el) => el.getAttribute('data-t3bu-upload') === a.token)?.removeAttribute('data-t3bu-upload');
     return { ok: true };
@@ -844,7 +854,7 @@
   const size = () => ({ ok: true, w: innerWidth, h: innerHeight, url: location.href });
 
   const api = { doc: '', snapshot, quiet, size, askPlace, placeOf, mark, isOn, focused, point, clickFallback, hoverFallback, focusField, setValue, fieldValue,
-    submitFallback, keyFallback, selectOption, scroll, check, rect, metrics, fileTarget, unmarkFile, dropFiles,
+    submitFallback, keyFallback, selectOption, scroll, check, rect, metrics, fileTarget, fileSource, unmarkFile, dropFiles,
     pasteFiles };
   globalThis.__t3bu = api;
 })();

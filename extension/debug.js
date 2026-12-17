@@ -223,7 +223,7 @@ export async function inspectText(tabId, m, props) {
     const computed = wanted.filter((n) => props?.length || n === 'display' || !PLAIN.test(values.get(n) ?? '')).map((n) => `${n}: ${cut(values.get(n) ?? '(unknown)', 120)}`);
     const matched = await cdp(tabId, 'CSS.getMatchedStylesForNode', { nodeId });
     const text = (style) => style.cssProperties.filter((c) => c.value && !c.implicit && !c.disabled && c.text !== undefined).map((c) => `${c.name}: ${c.value}`).join('; ');
-    const rules = (matched.matchedCSSRules || [])
+    const ruleLines = (list) => list
       .filter((r) => r.rule.origin === 'regular')
       .reverse()
       .slice(0, 12)
@@ -233,6 +233,13 @@ export async function inspectText(tabId, m, props) {
         const when = [...(rule.media || []).map((m) => `@media ${m.text}`), ...(rule.containerQueries || []).map((m) => `@container ${m.text}`), ...(rule.supports || []).map((m) => `@supports ${m.text}`)];
         return `  ${when.map((w) => `${w} `).join('')}${cut(rule.selectorList.text, 120)} { ${cut(text(rule.style), 400)} }  ${where}`;
       });
+    const rules = ruleLines(matched.matchedCSSRules || []);
+    // What else would apply with the mouse on it, pressed or focused.
+    const forced = ['hover', 'active', 'focus', 'focus-visible'];
+    await cdp(tabId, 'CSS.forcePseudoState', { nodeId, forcedPseudoClasses: forced });
+    const all = await cdp(tabId, 'CSS.getMatchedStylesForNode', { nodeId }).finally(() => cdp(tabId, 'CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] }));
+    const states = ruleLines(all.matchedCSSRules || []).filter((line) => !rules.includes(line));
+    const frames = (matched.cssKeyframesRules || []).slice(0, 4).map((k) => `  @keyframes ${k.animationName.text} { ${cut(k.keyframes.map((f) => `${f.keyText.text} { ${text(f.style)} }`).join(' '), 900)} }`);
     const own = matched.inlineStyle ? text(matched.inlineStyle) : '';
     const { object } = await cdp(tabId, 'DOM.resolveNode', { nodeId });
     const { listeners } = await cdp(tabId, 'DOMDebugger.getEventListeners', { objectId: object.objectId });
@@ -242,6 +249,8 @@ export async function inspectText(tabId, m, props) {
       `computed: ${computed.join('; ')}`,
       ...(own ? [`style attribute: ${own}`] : []),
       ...(rules.length ? ['rules, strongest first:', ...rules] : []),
+      ...(states.length ? ['on hover, press or focus:', ...states] : []),
+      ...(frames.length ? ['animations:', ...frames] : []),
       ...(listeners.length ? [`listeners: ${[...new Set(listeners.map((l) => l.type))].join(', ')}`] : []),
     ].join('\n');
   } finally {

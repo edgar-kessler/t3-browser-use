@@ -85,7 +85,7 @@ pub fn definitions() -> Vec<Value> {
              {\"click\":\"b12\"} (button:\"right\", double:true) | {\"type\":\"b4\",\"value\":\"Ada\",\"submit\":true} (append:true) | \
              {\"fill\":{\"First name\":\"Ada\",\"b7\":\"Germany\",\"Newsletter\":true}} (fields, selects, checkboxes) | {\"press\":\"Enter\"} (\"Meta+A\") | \
              {\"select\":\"b7\",\"option\":\"Large\"} | {\"hover\":\"b3\"} | {\"scroll\":\"down\"} (up, top, bottom or a target) | {\"drag\":\"b1\",\"to\":\"b5\"} | \
-             {\"upload\":\"b9\",\"paths\":[\"/abs/file\"]} (method:\"drop\"|\"paste\") | {\"wait\":\"Saved\"} (text, css=…, \"idle\", ms, or {\"url\":\"/done\"}; state:\"hidden\", timeout_ms) | \
+             {\"upload\":\"b9\",\"paths\":[\"/abs/file\"]} (method:\"drop\"|\"paste\") | {\"download\":\"b9\"} (link, button, picture or URL; tells the saved file's path) | {\"wait\":\"Saved\"} (text, css=…, \"idle\", ms, or {\"url\":\"/done\"}; state:\"hidden\", timeout_ms) | \
              {\"dialog\":true} (false dismisses; text) | {\"navigate\":\"back\"} (forward, reload, URL) | {\"snapshot\":true} {\"screenshot\":true} {\"evaluate\":\"return 1\"}. \
              Any step: optional:true goes on when it fails (cookie banners).",
             json!({
@@ -110,7 +110,7 @@ pub fn definitions() -> Vec<Value> {
         tool(
             "screenshot",
             "Screenshot",
-            "Picture of the window, one element or the full page. scale 0.5 costs a quarter of the tokens; path (absolute, .png/.jpg/.webp) saves it to a file instead of showing it.",
+            "Picture of the window, one element or the full page. scale 0.5 costs a quarter of the tokens; path (absolute, .png/.jpg/.webp) saves it to a file instead of showing it; .pdf saves the whole page as PDF.",
             json!({"target": s, "full_page": b, "scale": {"type": "number"}, "path": s, "tab": i}),
             &[],
             true,
@@ -128,7 +128,7 @@ pub fn definitions() -> Vec<Value> {
             "Debug the page",
             "console (level, filter, last) | network (filter, failed, last): numbered requests | request (id): headers and bodies | \
              vitals (reload): LCP, CLS, long tasks, slowest requests | profile (ms, or steps as in act, or reload): where the CPU time goes | \
-             inspect (target, props): box, computed CSS, matching rules, listeners | storage: cookies and storage keys | \
+             inspect (target, props): box, computed CSS, matching rules, hover rules, keyframes, listeners | storage: cookies and storage keys | \
              emulate (width, height, mobile, dark, reduced_motion, network: offline|slow|4g, cpu: slowdown); without arguments ends it | \
              mock (url with *, status, body, block): answer requests yourself; without url ends it | downloads: files of the last 6 hours | status: the connection to Chrome.",
             json!({
@@ -426,10 +426,11 @@ impl<B: Backend> Server<B> {
         }
         let save = match args.get("path").and_then(Value::as_str) {
             Some(p) if command == "screenshot" => {
-                let known =
-                    p.rsplit_once('.').is_some_and(|(_, e)| ["png", "jpg", "jpeg", "webp"].contains(&e.to_ascii_lowercase().as_str()));
+                let known = p
+                    .rsplit_once('.')
+                    .is_some_and(|(_, e)| ["png", "jpg", "jpeg", "webp", "pdf"].contains(&e.to_ascii_lowercase().as_str()));
                 if !std::path::Path::new(p).is_absolute() || !known {
-                    return Ok(tool_error("`path` must be an absolute path ending in .png, .jpg or .webp."));
+                    return Ok(tool_error("`path` must be an absolute path ending in .png, .jpg, .webp or .pdf."));
                 }
                 Some(p.to_string())
             }

@@ -44,6 +44,9 @@ function renderStatus({ link, settings }) {
   const m = link.manual;
   const key = { off: '', no_token: 'mNoToken', connecting: 'stConnecting', offline: 'mOffline', connected: 'mConnected', bad_token: 'mBadToken', replaced: 'mReplaced' }[m.state];
   $('manual-state').textContent = key ? t(key, [String(m.port)]) : '';
+  // Only the program knows; without it (or with an old one) there is nothing to switch.
+  $('auto-update-row').hidden = link.native.autoUpdate === null;
+  $('auto-update').checked = !!link.native.autoUpdate;
   $('about').textContent = `${t('aboutVersion', [link.version])} · ${link.browser} · ID ${link.extensionId}`;
 }
 
@@ -105,6 +108,7 @@ $('mode').onchange = (ev) => send({ type: 'set-default', value: ev.target.value 
 $('workspace').onchange = (ev) => send({ type: 'set-option', key: 'workspace', value: ev.target.value }).then(refresh);
 $('indicator').onchange = (ev) => send({ type: 'set-option', key: 'indicator', value: ev.target.checked });
 $('notify').onchange = (ev) => send({ type: 'set-option', key: 'notify', value: ev.target.checked });
+$('auto-update').onchange = (ev) => send({ type: 'set-auto-update', value: ev.target.checked });
 $('detail-action').onclick = () => send({ type: 'reconnect' }).then(() => setTimeout(refresh, 500));
 
 $('add').onsubmit = async (ev) => {

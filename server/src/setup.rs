@@ -129,7 +129,9 @@ fn write_tree(dir: &Path, files: &[(&str, &[u8])]) -> std::io::Result<()> {
     if dir.exists() {
         std::fs::remove_dir_all(dir)?;
     }
-    for (name, bytes) in files {
+    // The manifest last: the native host takes it as the sign that a new version is in place.
+    let (manifest, rest): (Vec<_>, Vec<_>) = files.iter().partition(|(name, _)| *name == "manifest.json");
+    for (name, bytes) in rest.into_iter().chain(manifest) {
         let path = dir.join(name);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -284,6 +286,7 @@ pub fn setup(o: &SetupOptions) -> Result<(), String> {
     config::token(false).map_err(|e| format!("Cannot create the pairing token: {e}"))?;
 
     let binary = install_binary().map_err(|e| format!("Cannot install the binary: {e}"))?;
+    crate::update::note("fresh from setup");
     let ext_dir = home.join("extension");
     write_tree(&ext_dir, embedded::EXTENSION).map_err(|e| format!("Cannot unpack the extension: {e}"))?;
     write_tree(&home.join("skill"), embedded::SKILL).map_err(|e| format!("Cannot unpack the skill: {e}"))?;
@@ -363,6 +366,13 @@ pub fn doctor() -> bool {
         }
     }
 
+    let last = crate::update::last_result().unwrap_or_else(|| "not checked yet".into());
+    if crate::update::automatic() {
+        crate::say!("  ✓ updates itself once a day (last check: {last})");
+    } else {
+        crate::say!("  · updates are switched off (`t3-browser-use update` installs the latest version)");
+    }
+
     let port = config::port();
     match fetch_status(port) {
         Some(s) => {
@@ -412,7 +422,7 @@ pub fn uninstall(all: bool) {
     }
     let _ = std::fs::remove_file(home.join("native-host.json"));
     if all {
-        for f in ["token", "port", "extension-ids"] {
+        for f in ["token", "port", "extension-ids", "no-auto-update", "last-update-check"] {
             let _ = std::fs::remove_file(home.join(f));
         }
     }

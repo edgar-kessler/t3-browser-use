@@ -90,6 +90,7 @@ const TOOLS = `<!doctype html><html><head><title>Tools</title></head><body>
 <button id="askname" onclick="fout.textContent = 'Hello ' + prompt('What is your name?', 'Guest')">Name</button><p id="fout"></p>
 <button id="load" onclick="fetch('/api/data?token=secret&page=2').then(r=>lout.textContent='loaded '+r.status); fetch('/missing')">Load</button><p id="lout"></p>
 <a id="dl" href="/file.txt" download>Download</a>
+<button id="mk" onclick="setTimeout(()=>{const a=document.createElement('a');a.href=window.URL.createObjectURL(new Blob(['x,y'],{type:'text/csv'}));a.download='made.csv';a.click()},300)">Export</button><button id="nodl">Nothing</button><img id="pic" width="20" height="20" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==">
 <style>.opt{position:relative;display:inline-block;padding:6px 10px;border:1px solid #ccc}.opt input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0}.tiny input{inset:auto;width:1px;height:1px}</style>
 <div id="sizes"><span class="opt tiny"><input type="checkbox" id="s9" onchange="sout.textContent='Size 9: '+this.checked"><label for="s9">Size 9</label></span>
 <span class="opt"><input type="checkbox" id="s10" onchange="sout.textContent='Size 10: '+this.checked"><label for="s10">Size 10</label></span></div><p id="sout"></p>
@@ -105,7 +106,7 @@ document.addEventListener('mouseup', (e) => {
 });
 let n = 0; (function tick() { frames.textContent = String(++n); requestAnimationFrame(tick); })();
 </script></body></html>`;
-const LAB = `<!doctype html><html><head><title>Lab</title><style>#styled{color:rgb(1,2,3);padding:4px}.box{color:red;margin:3px}</style></head><body>
+const LAB = `<!doctype html><html><head><title>Lab</title><style>#styled{color:rgb(1,2,3);padding:4px}.box{color:red;margin:3px;animation:glide 9s}.box:hover{color:blue}@keyframes glide{from{opacity:.5}to{opacity:1}}</style></head><body>
 <h1>Lab</h1>
 <div id="cookie"><button onclick="this.parentNode.remove()">Accept cookies</button></div>
 <label>Email <input id="email" type="email"></label><label>Plan <select id="plan"><option>Free</option><option>Team</option></select></label>
@@ -151,6 +152,10 @@ const site = createServer((req, res) => {
   if (req.url.startsWith('/file.txt')) {
     res.writeHead(200, { 'content-type': 'text/plain', 'content-disposition': 'attachment; filename="file.txt"' });
     return res.end('Content of the file');
+  }
+  if (req.url.startsWith('/redirect-file')) {
+    res.writeHead(302, { location: `http://blocked.test:${sitePort}/file.txt` });
+    return res.end();
   }
   if (req.url.startsWith('/redirect')) {
     res.writeHead(302, { location: `http://elsewhere.test:${sitePort}/` });
@@ -612,6 +617,16 @@ const dl = await until(async () => {
   return d.text.includes('done') ? d : null;
 });
 check(!!dl && dl.text.includes('file.txt') && dl.text.includes(downloadDir), 'downloads: path and state', dl?.text);
+const saved = (t) => t.match(/Downloaded (.+?) \(/)?.[1];
+for (const [target, ext, what] of [['#dl', /file.*\.txt$/, 'link'], ['#mk', /made.*\.csv$/, 'button that makes the file'], ['#pic', /\.png$/, 'picture'], [`${base}/file.txt`, /file.*\.txt$/, 'URL']]) {
+  r = await a.raw('act', { steps: [{ download: target }] });
+  const f = saved(r.text);
+  check(!r.error && ext.test(f || '') && readFileSync(f).length > 0, `download: ${what}`, r.text);
+}
+r = await a.raw('act', { steps: [{ download: '#nodl' }] });
+check(r.error && r.text.includes('no download started'), 'download: says when nothing came', r.text);
+r = await a.raw('screenshot', { path: join(tmp, 'page.pdf') });
+check(!r.error && readFileSync(join(tmp, 'page.pdf')).subarray(0, 5).toString() === '%PDF-', 'screenshot: the page as PDF', r.text);
 check((await frontTab()) === front, "after all of this the user's page is still in front", await frontTab());
 
 // ---------------------------------------------------------------- many steps in one call, frames, debugging
@@ -678,6 +693,7 @@ r = await raw('act', { steps: [{ click: 'Call API' }, { wait: 'API 200' }] });
 check(!r.error, 'debug mock: and the real one again afterwards', r.text);
 r = await raw('debug', { what: 'inspect', target: '#styled' });
 check(!r.error && r.text.includes('color: rgb(1, 2, 3)') && r.text.indexOf('#styled {') < r.text.indexOf('.box {') && r.text.includes('padding: 4px'), 'debug inspect: computed style and rules in order', r.text);
+check(/on hover, press or focus:\n  \.box:hover \{ color: blue/.test(r.text) && r.text.includes('@keyframes glide { 0% { opacity: .5 } 100% { opacity: 1 } }'), 'debug inspect: hover rules and keyframes', r.text);
 r = await raw('debug', { what: 'inspect', target: '#save' });
 check(r.text.includes('listeners: click') && !r.text.includes('data-t3bu'), 'debug inspect: listeners', r.text);
 r = await raw('debug', { what: 'inspect', target: '#card' });
@@ -803,6 +819,10 @@ await options.evaluate(`(() => { document.getElementById('add-site').value = 'bl
 await until(() => options.evaluate(`document.querySelector('#rules [data-site="blocked.test"]')?.dataset.level === 'block'`));
 r = await tool('open', { url: `${at('www.blocked.test')}/` });
 check(r.error && r.text.includes('blocked'), 'a blocked website cannot be opened (subdomains included)', r.text);
+for (const url of [`${at('blocked.test')}/file.txt`, `${base}/redirect-file`]) {
+  r = await raw('act', { steps: [{ download: url }] });
+  check(r.error && r.text.includes('blocked') && !r.text.includes('Downloaded'), 'nothing is downloaded from a blocked website, also after a redirect', r.text);
+}
 
 // No answer: the agent is told to ask the user, and learns nothing about the page.
 r = await tool('navigate', { url: `${base}/` });

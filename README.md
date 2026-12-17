@@ -11,11 +11,11 @@ your current tab stays where it is, and you keep typing.
 Made for [T3 Code](https://github.com/pingdotgg/t3code); works with every MCP client (Claude
 Code, Codex, Cursor and others).
 
-> An independent open source project. Not affiliated with T3 Code or its makers.
+> **Unofficial.** An independent open source project, not affiliated with, endorsed by or maintained by T3 Tools, Inc.
 
-[![One call fills in a whole form; nine calls become two](docs/film-en.webp)](https://github.com/edgar-kessler/t3-browser-use/releases/latest/download/t3-browser-use-en.mp4)
+[![The agent builds a checkout in T3 Code, tests it in Chrome, finds the bug and fixes it](docs/film-en.webp)](https://github.com/edgar-kessler/t3-browser-use/releases/latest/download/t3-browser-use-en.mp4)
 
-[The whole film](https://github.com/edgar-kessler/t3-browser-use/releases/latest/download/t3-browser-use-en.mp4) (27 seconds, with sound; a made-up shop)
+[The whole film](https://github.com/edgar-kessler/t3-browser-use/releases/latest/download/t3-browser-use-en.mp4) (43 seconds, with a voice; the project in it is made up)
 
 ## What you get
 
@@ -28,11 +28,16 @@ Code, Codex, Cursor and others).
   a Stop button. They stay for as long as the agent is at work, also while it thinks and from
   page to page. When it is done, the page and the chat's tab group turn green. In the popup:
   who is working, pause and resume per chat.
+- **Files both ways.** The agent uploads its own files (field, button, drag and drop, paste),
+  downloads what you can download while signed in, and saves pages as PDF or picture.
 - **Many steps in one call.** Fill a form, click, wait, look: one call, one answer that says what
   changed on the page.
-- **Debugging built in.** Console, network with bodies, page speed, CPU profile, computed CSS,
-  phone and dark mode, slow network, made-up server answers.
+- **Made for building.** The agent tests what it just wrote: console, network with bodies, page
+  speed, CPU profile, phone and dark mode, slow network, made-up server answers.
+- **Reads how others did it.** The CSS behind an element on any page, with its hover rules and
+  keyframes, so the agent can rebuild a component or an animation in your project.
 - **Several chats at once.** Every chat has its own tabs and its own selected tab.
+- **Keeps itself up to date.** Once a day, when nobody is using the browser tools.
 - **Nothing to configure.** No token to copy. One small program, about 1 MB, no Node.
 
 ## Install
@@ -70,6 +75,15 @@ Open `chrome://extensions`, switch on **Developer mode**, click **Load unpacked*
 Start a new chat and ask for something in the browser: *"Open our staging site and check that
 the login form works."* `t3-browser-use doctor` tells you what is missing if it does not.
 
+## Updates
+
+From version 0.2.1 on, the program asks GitHub once a day whether there is a new release. It
+downloads it, compares the checksum and installs it once the browser tools have been quiet for
+ten minutes; the extension reloads itself. Nothing about you or your pages is sent. Switch it
+off on the extension's options page or with `t3-browser-use update --auto off`; update by hand
+with `t3-browser-use update`. A chat that is already open keeps its old tool list until you
+start a new one.
+
 ## Permissions
 
 Click the extension's icon to choose what agents may do on websites without a rule:
@@ -88,7 +102,7 @@ right away; remove the rule if you do not want that.
 | --- | --- |
 | Blocked | nothing |
 | Read only | open the page, read it, scroll, take screenshots, read console and network |
-| Full access | also click, type, press keys, upload files, run scripts, answer dialogs |
+| Full access | also click, type, press keys, upload and download files, run scripts, answer dialogs |
 
 Only the popup and the options page can approve anything. An agent cannot approve itself, and
 neither can a web page.
@@ -130,7 +144,7 @@ tokens); version 0.1 had 24 tools and 17,600 characters.
 
 A target is a ref (`a37`), visible text (`Continue`), a CSS selector (`#save`) or a place
 (`@120,340`). Steps wait for their target, reach into frames and shadow DOM, and stop at the first
-failure. Verbs: `click` `type` `fill` `press` `select` `hover` `scroll` `drag` `upload` `wait`
+failure. Verbs: `click` `type` `fill` `press` `select` `hover` `scroll` `drag` `upload` `download` `wait`
 `dialog` `navigate` `open` `snapshot` `screenshot` `evaluate` `debug`.
 
 The same checkout form, filled in and sent, on both versions: 9 calls and 6,700 characters with
@@ -142,7 +156,7 @@ The same checkout form, filled in and sent, on both versions: 9 calls and 6,700 
 | --- | --- |
 | `console`, `network`, `request` | Messages with their objects; numbered requests; one request with headers and bodies (keys and cookies hidden) |
 | `vitals`, `profile` | LCP, CLS, long tasks, slowest requests; which functions take the time |
-| `inspect` | Box, computed CSS, the rules behind it (with their media queries), listeners; also in frames |
+| `inspect` | Box, computed CSS, the rules behind it (with their media queries), hover and focus rules, keyframes, listeners; also in frames |
 | `emulate` | Phone size, dark mode, reduced motion, offline or slow network, slow CPU |
 | `mock` | Answer or block requests yourself, to test errors |
 | `storage`, `downloads`, `status` | Names of cookies and storage keys; files; the connection |
@@ -213,8 +227,9 @@ Layout: `server/` (Rust: MCP server, broker, native messaging host, setup), `ext
 
 ## Credits
 
-Music in the film: "Baryon" by [Grumplefunk](https://freemusicarchive.org/music/grumplefunk/single/baryon/),
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), shortened and mixed with sound effects.
+Music in the film: "Between Moments" by [HoliznaCC0](https://freemusicarchive.org/music/holiznacc0/ivy-vol3/between-moments/)
+(CC0). The voice is made with ElevenLabs. The letters in the icon are drawn from
+[Montserrat](https://github.com/JulietaUla/Montserrat) (SIL Open Font License).
 
 ## License
 

@@ -13,17 +13,17 @@
 //! - The host ends when Chrome closes the pipe.
 
 use std::io::{self, Read, Write};
-use std::process::ExitCode;
+use std::process::{ExitCode, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::broker::{CLOSE_BAD_TOKEN, CLOSE_REPLACED};
 use crate::ws::{self, Msg, WsWriter};
-use crate::{config, fetch_status};
+use crate::{config, fetch_status, update};
 
 /// Largest message Chrome sends to a host.
 const MAX_FROM_CHROME: usize = 64 * 1024 * 1024 + 4096;
@@ -66,6 +66,7 @@ impl ToChrome {
             "state": state,
             "hostVersion": env!("CARGO_PKG_VERSION"),
             "extension": crate::setup::extension_version(),
+            "autoUpdate": update::automatic(),
         });
         if let (Some(v), Value::Object(extra)) = (v.as_object_mut(), extra) {
             v.extend(extra);
@@ -113,13 +114,18 @@ struct Shared {
     /// The extension's own hello (browser, version), sent on to the broker with the token.
     hello: Mutex<Value>,
     broker: Mutex<Option<WsWriter>>,
+    /// When the last command for the browser came in.
+    used: Mutex<Instant>,
 }
+
+/// So long without a command, and an update interrupts nobody.
+const QUIET: Duration = Duration::from_secs(10 * 60);
 
 /// Run as native messaging host. `origin` is `chrome-extension://<id>/` (Chrome's first argument).
 pub fn run(origin: &str) -> ExitCode {
     let origin = origin.trim_end_matches('/').to_string();
     let chrome = ToChrome(Arc::new(Mutex::new(io::stdout())));
-    let shared = Arc::new(Shared { hello: Mutex::new(Value::Null), broker: Mutex::new(None) });
+    let shared = Arc::new(Shared { hello: Mutex::new(Value::Null), broker: Mutex::new(None), used: Mutex::new(Instant::now()) });
     let (wake_tx, wake_rx) = mpsc::channel();
 
     {
@@ -143,6 +149,17 @@ pub fn run(origin: &str) -> ExitCode {
                 if let Some(w) = shared.broker.lock().unwrap().as_mut() {
                     let _ = w.send_text(r#"{"type":"ping"}"#);
                 }
+                if shared.used.lock().unwrap().elapsed() > QUIET && update::due() {
+                    // In a program of its own: this one ends as soon as the new version is in place.
+                    std::thread::spawn(|| {
+                        let _ = std::process::Command::new(config::installed_binary())
+                            .arg("update")
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .status();
+                    });
+                }
             }
         });
     }
@@ -162,6 +179,9 @@ fn from_chrome(shared: &Shared, chrome: &ToChrome, wake: &Sender<Wake>) {
             Some("host") => {
                 if v.get("cmd").and_then(Value::as_str) == Some("reconnect") {
                     let _ = wake.send(Wake::Reconnect);
+                }
+                if let Some(on) = v.get("autoUpdate").and_then(Value::as_bool) {
+                    let _ = update::set_automatic(on);
                 }
             }
             Some("ping") => chrome.raw(r#"{"type":"pong"}"#),
@@ -257,6 +277,7 @@ fn to_chrome(origin: &str, shared: &Shared, chrome: &ToChrome, wake: &Receiver<W
                     if t.len() < 64 && t.contains(r#""type":"pong""#) {
                         continue;
                     }
+                    *shared.used.lock().unwrap() = Instant::now();
                     chrome.send(&t, CHUNK.fetch_add(1, Ordering::Relaxed));
                 }
                 Ok(Msg::Ping(p)) => {

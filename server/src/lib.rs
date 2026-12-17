@@ -21,6 +21,7 @@ pub mod host;
 pub mod link;
 pub mod mcp;
 pub mod setup;
+pub mod update;
 pub mod ws;
 
 use std::io::{Read, Write};

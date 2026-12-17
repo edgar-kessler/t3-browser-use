@@ -230,6 +230,9 @@
   "optNotify": {
     "message": "Notify me when an agent waits for my decision"
   },
+  "optAutoUpdate": {
+    "message": "Install new versions by itself (asks GitHub once a day, when no agent is at work)"
+  },
   "debugNote": {
     "message": "While an agent works, Chrome shows a bar saying that T3 Browser Use started debugging this browser. That is Chrome's own notice for the way clicks and typing reach a page. It goes away two minutes after the agent's last action."
   },
@@ -282,7 +285,7 @@
     "message": "Version $1"
   },
   "aboutUnofficial": {
-    "message": "An independent open source project. Not affiliated with T3 Code or its makers."
+    "message": "Unofficial: an independent open source project, not affiliated with, endorsed by or maintained by T3 Tools, Inc."
   },
   "actClick": {
     "message": "Clicking"
@@ -301,6 +304,9 @@
   },
   "actDrag": {
     "message": "Dragging"
+  },
+  "actDownload": {
+    "message": "Downloading"
   },
   "actUpload": {
     "message": "Adding files"

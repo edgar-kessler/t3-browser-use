@@ -35,7 +35,7 @@
       --tone: var(--blue);
       --ease: cubic-bezier(0.22, 1, 0.36, 1);
       position: fixed; inset: 0; pointer-events: none;
-      font: 500 12.5px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      font: 500 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
       -webkit-font-smoothing: antialiased;
     }
     .done { --tone: var(--green); }
@@ -66,7 +66,7 @@
     .cursor.held .ptr { transform: scale(0.86); }
     .cursor.press .ptr { animation: press 0.3s ease-out; }
     .tag {
-      position: absolute; left: 17px; top: 20px; max-width: 190px; padding: 4px 8px;
+      position: absolute; left: 17px; top: 20px; max-width: 190px; padding: 2px 8px;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
       font-size: 11px; font-weight: 600; letter-spacing: 0.01em; color: #fff; background: var(--blue);
       border-radius: 4px 10px 10px 10px; box-shadow: 0 0 0 1.5px #fff, 0 1px 2px rgba(0, 0, 0, 0.3), 0 5px 12px rgba(0, 0, 0, 0.16);
@@ -81,46 +81,55 @@
     .dot { width: 22px; height: 22px; margin: -11px 0 0 -11px; background: color-mix(in oklch, var(--blue) 40%, transparent); animation: dot 0.32s ease-out forwards; }
 
     .pill {
-      position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%) translateY(10px);
-      display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 5px 0 7px;
-      max-width: min(620px, calc(100vw - 32px));
-      color: #f5f5f5; background: rgba(12, 12, 12, 0.88); -webkit-backdrop-filter: blur(14px) saturate(1.4); backdrop-filter: blur(14px) saturate(1.4);
-      border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 999px;
-      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
-      opacity: 0; transition: opacity 0.25s ease, transform 0.3s var(--ease);
+      position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%) translateY(12px) scale(0.97);
+      display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 6px 0 8px;
+      max-width: min(640px, calc(100vw - 32px)); box-sizing: border-box;
+      color: #f5f5f5; background: rgba(14, 14, 16, 0.9); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5);
+      border-radius: 999px;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1) inset, 0 0 0 1px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.18), 0 12px 32px rgba(0, 0, 0, 0.28);
+      opacity: 0; transition: opacity 0.2s ease, transform 0.35s var(--ease);
       pointer-events: auto; user-select: none;
     }
     .on .pill { opacity: 1; transform: translateX(-50%); }
     .busy .pill { pointer-events: none; }
     /* The agent works where the pill sits: it makes room. */
     .high .pill { bottom: auto; top: 16px; }
-    .mark { width: 20px; height: 20px; flex: none; border-radius: 6px; background: var(--tone); display: grid; place-items: center; transition: background 0.35s ease; animation: glow 1.8s ease-in-out infinite; }
-    .mark svg { grid-area: 1 / 1; width: 15px; height: 15px; margin: 1px 0 0 1px; transition: opacity 0.2s ease, transform 0.3s var(--ease); }
-    .mark .tick { width: 12px; height: 12px; margin: 0; opacity: 0; transform: scale(0.5); }
-    .done .mark { animation: none; }
+    .mark { position: relative; width: 24px; height: 24px; flex: none; border-radius: 50%; background: color-mix(in oklch, var(--tone) 24%, transparent); display: grid; place-items: center; transition: background 0.35s ease; }
+    /* A light runs round the mark while the agent is at work. */
+    .mark::before {
+      content: ""; position: absolute; inset: 0; border-radius: 50%; padding: 2px;
+      background: conic-gradient(from 0deg, transparent 25%, color-mix(in oklch, var(--tone) 70%, white));
+      -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+      animation: spin 1.1s linear infinite; transition: opacity 0.2s ease;
+    }
+    .mark svg { grid-area: 1 / 1; width: 14px; height: 14px; margin: 1px 0 0 1px; transition: opacity 0.2s ease, transform 0.3s var(--ease); }
+    .mark .tick { width: 13px; height: 13px; margin: 0; opacity: 0; transform: scale(0.5); }
+    .done .mark { background: var(--tone); }
+    .done .mark::before { opacity: 0; animation: none; }
     .done .mark svg { opacity: 0; }
     .done .mark .tick { opacity: 1; transform: none; }
     .done button { display: none; }
-    .done .pill { padding-right: 14px; }
+    .done .pill { padding-right: 16px; }
     .label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
     /* Room for the usual two or three words, so that the pill keeps its width from step to step. */
-    .action { color: #a3a3a3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 64px; flex: 0 2 auto; }
-    .done .action { min-width: 0; color: #f5f5f5; }
+    .action { position: relative; padding-left: 11px; color: #b4b4b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 76px; max-width: 200px; flex: none; }
+    .action::before { content: ""; position: absolute; left: 0; top: 3px; bottom: 3px; width: 1px; background: rgba(255, 255, 255, 0.18); }
+    .done .action { min-width: 0; color: color-mix(in oklch, var(--tone) 65%, white); }
     .action:empty { display: none; }
-    .action::before { content: "·"; margin-right: 8px; color: #525252; }
     button {
-      all: unset; flex: none; height: 24px; padding: 0 11px; margin-left: 4px; border-radius: 999px; cursor: pointer;
-      font: inherit; font-weight: 600; color: #f5f5f5; background: rgba(255, 255, 255, 0.1); transition: background 0.15s ease;
+      all: unset; flex: none; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 12px 0 11px; border-radius: 999px; cursor: pointer;
+      font: inherit; font-weight: 600; color: #f5f5f5; background: rgba(255, 255, 255, 0.12); transition: background 0.15s ease, color 0.15s ease;
     }
-    button:hover { background: rgba(255, 255, 255, 0.2); }
+    button::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
+    button:hover { background: #dc2626; color: #fff; }
 
     @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.62; } }
-    @keyframes glow { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--tone) 55%, transparent); } 50% { box-shadow: 0 0 0 4px color-mix(in oklch, var(--tone) 0%, transparent); } }
+    @keyframes spin { to { transform: rotate(1turn); } }
     @keyframes press { 0% { transform: scale(1); } 35% { transform: scale(0.8); } 70% { transform: scale(1.04); } 100% { transform: scale(1); } }
     @keyframes ring { 0% { transform: var(--at) scale(0.2); opacity: 0.95; } 100% { transform: var(--at) scale(1); opacity: 0; } }
     @keyframes dot { 0% { transform: var(--at) scale(0.3); opacity: 0.9; } 100% { transform: var(--at) scale(1); opacity: 0; } }
     @media (prefers-reduced-motion: reduce) {
-      .on .frame, .mark { animation: none; }
+      .on .frame, .mark::before { animation: none; }
       .pill, .frame, .tag, .ptr { transition: none; }
       .cursor.press .ptr { animation: none; }
     }

@@ -44,7 +44,7 @@ function dispatch(msg, send) {
 // ---------------------------------------------------------------- native messaging
 
 // connecting | waiting (no agent running) | connected | replaced | bad_token | no_host | forbidden | error
-const native = { state: 'connecting', detail: '', since: 0, port: null, hostVersion: '', diskVersion: '' };
+const native = { state: 'connecting', detail: '', since: 0, port: null, hostVersion: '', diskVersion: '', autoUpdate: null };
 let nativePort = null;
 let nativeTimer = null;
 let nativeRetry = 1000;
@@ -124,6 +124,7 @@ function onNativeMessage(p, msg) {
     native.port = msg.port ?? native.port;
     native.hostVersion = msg.hostVersion || native.hostVersion;
     native.diskVersion = msg.extension || native.diskVersion;
+    native.autoUpdate = msg.autoUpdate ?? native.autoUpdate;
     nativeRetry = 1000;
     setNative(msg.state || 'error', msg.message || '');
     maybeReload(msg.extension);
@@ -246,6 +247,12 @@ export function reconnect(force = false) {
   }
   if (!nativePort) connectNative();
   connectManual();
+}
+
+/** The daily update: the program on this computer makes it, and remembers the choice. */
+export function setAutoUpdate(on) {
+  nativePort?.postMessage({ type: 'host', autoUpdate: on });
+  native.autoUpdate = on;
 }
 
 /** The manual pairing settings changed: start over with them. */

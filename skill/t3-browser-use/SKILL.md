@@ -30,7 +30,7 @@ tabs open in the background, in a tab group named after this chat.
 their target, so a `wait` is only needed for slower things.
 
 **Steps:** `click` (`button`, `double`), `type` (`value`, `submit`, `append`), `fill`, `press`,
-`select` (`option`), `hover`, `scroll`, `drag` (`to`), `upload` (`paths`, `method`), `wait` (text,
+`select` (`option`), `hover`, `scroll`, `drag` (`to`), `upload` (`paths`, `method`), `download` (link, button, picture or URL), `wait` (text,
 `css=…`, `"idle"`, ms, `{"url": …}`, `state: "hidden"`), `dialog`, `navigate`, `open`, `snapshot`,
 `screenshot`, `evaluate`, `debug`.
 
@@ -40,7 +40,7 @@ their target, so a `wait` is only needed for slower things.
 | --- | --- |
 | Errors? | `debug console` with `level: "error"` |
 | Did the request go out, what came back? | `debug network` (`filter`, `failed`), then `request` with its `id` |
-| Why does it look like that? | `debug inspect` with `target` (and `props`) |
+| Why does it look like that? Rebuild this look or animation | `debug inspect` with `target` (and `props`): rules, hover rules, keyframes |
 | Why is it slow? | `debug vitals` with `reload`, `debug profile` with `steps` |
 | Phone, dark, offline? | `debug emulate`; settings add up, without arguments all of it ends |
 | What if the server fails? | `debug mock` with `url`, `status`, `body`; without `url` ends it |

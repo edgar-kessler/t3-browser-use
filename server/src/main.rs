@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use t3_browser_use::config::{self, Config};
 use t3_browser_use::link::Link;
 use t3_browser_use::mcp::Session;
-use t3_browser_use::{broker, fetch_status, host, mcp, say, setup};
+use t3_browser_use::{broker, fetch_status, host, mcp, say, setup, update};
 
 const HELP: &str = "t3-browser-use: let coding agents work in your own Chrome, in the background (MCP over stdio)
 
@@ -17,6 +17,8 @@ USAGE:
   t3-browser-use setup        install: copy the binary, unpack the extension, connect Chrome
         --port <n>            use another port on 127.0.0.1 (default 47911)
         --extension-id <id>   also allow an extension with this id (self-packed builds)
+  t3-browser-use update       install the latest release, if it is newer (also happens by itself, once a day)
+        --auto on|off         switch the daily update on or off
   t3-browser-use doctor       check the setup and say what is missing
   t3-browser-use [mcp]        MCP server over stdio (this is what agents start)
   t3-browser-use status       is a broker running, is the extension connected?
@@ -48,6 +50,25 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some("update") => {
+            let result = match args[1..].iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                [] => update::update(),
+                ["--auto", v @ ("on" | "off")] => {
+                    update::set_automatic(v == "on").map(|()| format!("daily update: {v}")).map_err(|e| e.to_string())
+                }
+                _ => Err("use `update` or `update --auto on|off`".into()),
+            };
+            match result {
+                Ok(text) => {
+                    say!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("t3-browser-use update: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some("doctor") => {
             if setup::doctor() {
                 ExitCode::SUCCESS

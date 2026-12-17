@@ -9,7 +9,7 @@ import { decide, dismiss, onAccessChange, pendingRequests } from './access.js';
 import { release } from './cdp.js';
 import { run } from './commands.js';
 import { halt, hide, holdLeft } from './indicator.js';
-import { linkStatus, reconnect, restartManual, startLinks } from './links.js';
+import { linkStatus, reconnect, restartManual, setAutoUpdate, startLinks } from './links.js';
 import { getSession, listSessions, onSessionsChange, setPaused } from './sessions.js';
 import { DEFAULT_MODES, LEVELS, levelFor, loadSettings, parseSite, siteOf, updateSettings } from './settings.js';
 
@@ -112,6 +112,7 @@ const actions = {
       if (m.key === 'indicator') s.indicator = !!m.value;
       if (m.key === 'notify') s.notify = !!m.value;
     }),
+  'set-auto-update': (m) => setAutoUpdate(!!m.value),
   'set-manual': (m) =>
     updateSettings((s) => {
       s.manual = { enabled: !!m.enabled, port: Number(m.port) || s.manual.port, token: String(m.token || '').trim() };

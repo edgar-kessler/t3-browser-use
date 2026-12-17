@@ -11,26 +11,32 @@ Tab bleibt, wo er ist, und du tippst einfach weiter.
 Gemacht für [T3 Code](https://github.com/pingdotgg/t3code); läuft mit jedem MCP-Programm (Claude
 Code, Codex, Cursor und andere).
 
-> Ein unabhängiges Open-Source-Projekt. Keine Verbindung zu T3 Code oder dessen Machern.
+> **Inoffiziell.** Ein unabhängiges Open-Source-Projekt, nicht mit T3 Tools, Inc. verbunden, nicht von dort unterstützt oder gepflegt.
 
-[![Ein Aufruf füllt ein ganzes Formular aus; aus neun Aufrufen werden zwei](docs/film-de.webp)](https://github.com/edgar-kessler/t3-browser-use/releases/latest/download/t3-browser-use-de.mp4)
+[![Der Agent baut in T3 Code einen Checkout, testet ihn in Chrome, findet den Fehler und behebt ihn](docs/film-de.webp)](https://github.com/edgar-kessler/t3-browser-use/releases/latest/download/t3-browser-use-de.mp4)
 
-[Der ganze Film](https://github.com/edgar-kessler/t3-browser-use/releases/latest/download/t3-browser-use-de.mp4) (27 Sekunden, mit Ton; der Shop ist erfunden)
+[Der ganze Film](https://github.com/edgar-kessler/t3-browser-use/releases/latest/download/t3-browser-use-de.mp4) (45 Sekunden, mit Sprecher; das Projekt darin ist erfunden)
 
 ## Was du bekommst
 
 - **Dein echter Browser.** Kein zweites Profil, kein eingebauter Browser, kein neues Anmelden.
 - **Im Hintergrund.** Jeder Chat hat seine eigene eingeklappte Tabgruppe mit dem Namen des Chats.
+- **Dateien in beide Richtungen.** Der Agent lädt eigene Dateien hoch (Feld, Knopf, Hineinziehen,
+  Einfügen), lädt herunter, was du angemeldet herunterladen kannst, und speichert Seiten als PDF
+  oder Bild.
 - **Viele Schritte in einem Aufruf.** Formular ausfüllen, klicken, warten, nachsehen: ein Aufruf,
   eine Antwort, und die sagt, was sich auf der Seite geändert hat.
-- **Fehlersuche eingebaut.** Konsole, Netzwerk mit Inhalten, Ladezeiten, CPU-Profil, berechnetes
-  CSS, Handy- und Dunkelansicht, langsames Netz, erfundene Serverantworten.
+- **Gemacht fürs Programmieren.** Der Agent testet, was er gerade gebaut hat: Konsole, Netzwerk mit
+  Inhalten, Ladezeiten, CPU-Profil, Handy- und Dunkelansicht, langsames Netz, erfundene Antworten.
+- **Schaut sich ab, wie andere es machen.** Das CSS hinter jedem Element, mit Hover-Regeln und
+  Keyframes. So baut der Agent eine Komponente oder Animation in deinem Projekt nach.
 - **Du entscheidest pro Website.** Sperren, nur lesen oder voller Zugriff. Ohne Regel wirst du
   zuerst gefragt, oder du wählst „Alles erlauben“.
 - **Du siehst, was passiert.** Auf der Seite: der Zeiger des Agenten, ein Rahmen, der Name des
   Chats und ein Stopp-Knopf, solange der Agent arbeitet. Ist er fertig, werden Seite und Tabgruppe
   grün.
 - **Mehrere Chats gleichzeitig.** Jeder Chat hat seine eigenen Tabs.
+- **Hält sich selbst aktuell.** Einmal am Tag, wenn gerade niemand die Browser-Werkzeuge nutzt.
 - **Nichts einzurichten.** Kein Schlüssel zum Kopieren. Ein kleines Programm, etwa 1 MB, kein Node.
 
 ## Installieren
@@ -62,6 +68,15 @@ klicken und `~/.t3-browser-use/extension` wählen.
 
 Neuen Chat starten und etwas im Browser verlangen: *„Öffne unsere Testseite und prüf, ob die
 Anmeldung klappt.“* Wenn etwas fehlt, sagt `t3-browser-use doctor`, was.
+
+## Aktualisieren
+
+Ab Version 0.2.1 fragt das Programm einmal am Tag bei GitHub nach einer neuen Version. Es lädt
+sie herunter, vergleicht die Prüfsumme und installiert sie, sobald die Browser-Werkzeuge zehn
+Minuten lang nicht benutzt wurden; die Erweiterung lädt sich selbst neu. Über dich und deine
+Seiten wird nichts gesendet. Abschalten kannst du das auf der Optionsseite der Erweiterung oder
+mit `t3-browser-use update --auto off`, von Hand geht es mit `t3-browser-use update`. Ein schon
+offener Chat behält seine alte Werkzeugliste, bis du einen neuen beginnst.
 
 ## Rechte
 
@@ -114,8 +129,9 @@ Danach die Erweiterung in `chrome://extensions` und den MCP-Eintrag in deinem Ag
 
 ## Dank
 
-Musik im Film: „Baryon“ von [Grumplefunk](https://freemusicarchive.org/music/grumplefunk/single/baryon/),
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), gekürzt und mit Geräuschen gemischt.
+Musik im Film: „Between Moments“ von [HoliznaCC0](https://freemusicarchive.org/music/holiznacc0/ivy-vol3/between-moments/)
+(CC0). Die Stimme ist mit ElevenLabs gemacht. Die Buchstaben im Symbol stammen aus der
+[Montserrat](https://github.com/JulietaUla/Montserrat) (SIL Open Font License).
 
 ## Lizenz
 
