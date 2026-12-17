@@ -81,7 +81,7 @@
     "message": "$1 möchte auf $2 klicken und tippen"
   },
   "btnBlock": {
-    "message": "Blockieren"
+    "message": "Sperren"
   },
   "btnRead": {
     "message": "Nur lesen"
@@ -108,7 +108,7 @@
     "message": "Agenten dürfen jede Website lesen. Vor dem Klicken oder Tippen fragen sie."
   },
   "modeFullHint": {
-    "message": "Agenten dürfen auf jeder Website lesen, klicken und tippen, mit deinen Anmeldungen. Blockierte Websites bleiben blockiert."
+    "message": "Agenten dürfen auf jeder Website lesen, klicken und tippen, mit deinen Anmeldungen. Gesperrte Websites bleiben gesperrt."
   },
   "siteTitle": {
     "message": "Diese Website"

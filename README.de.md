@@ -21,7 +21,7 @@ Code, Codex, Cursor und andere).
   eine Antwort, und die sagt, was sich auf der Seite geändert hat.
 - **Fehlersuche eingebaut.** Konsole, Netzwerk mit Inhalten, Ladezeiten, CPU-Profil, berechnetes
   CSS, Handy- und Dunkelansicht, langsames Netz, erfundene Serverantworten.
-- **Du entscheidest pro Website.** Blockieren, nur lesen oder voller Zugriff. Ohne Regel wirst du
+- **Du entscheidest pro Website.** Sperren, nur lesen oder voller Zugriff. Ohne Regel wirst du
   zuerst gefragt, oder du wählst „Alles erlauben“.
 - **Du siehst, was passiert.** Auf der Seite: der Zeiger des Agenten, ein Rahmen, der Name des
   Chats und ein Stopp-Knopf, solange der Agent arbeitet. Ist er fertig, werden Seite und Tabgruppe
@@ -65,9 +65,9 @@ Klick auf das Symbol der Erweiterung, um festzulegen, was Agenten auf Websites o
 
 | Einstellung | Bedeutung |
 | --- | --- |
-| **Nachfragen** (Standard) | Beim ersten Mal entscheidest du: Blockieren, Nur lesen oder Erlauben. |
+| **Nachfragen** (Standard) | Beim ersten Mal entscheidest du: Sperren, Nur lesen oder Erlauben. |
 | **Nur lesen** | Agenten dürfen jede Website lesen und fragen, bevor sie klicken oder tippen. |
-| **Alles erlauben** | Agenten dürfen überall lesen, klicken und tippen. Blockiertes bleibt blockiert. |
+| **Alles erlauben** | Agenten dürfen überall lesen, klicken und tippen. Gesperrtes bleibt gesperrt. |
 
 Freigeben kannst nur du, im Popup oder auf der Optionsseite. Weder ein Agent noch eine Webseite
 kann sich selbst etwas erlauben. Mehr dazu: [docs/security.md](docs/security.md) (Englisch).
