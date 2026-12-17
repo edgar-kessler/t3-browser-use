@@ -1,0 +1,98 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>T3 Browser Use</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="options">
+  <main>
+    <header>
+      <img src="icons/128.png" alt="">
+      <div class="grow">
+        <h1>T3 Browser Use</h1>
+        <p data-i18n="optTagline"></p>
+      </div>
+      <span class="chip"><span id="dot" class="dot"></span><span id="state"></span></span>
+    </header>
+
+    <section id="connection" hidden>
+      <h2 data-i18n="optConnection"></h2>
+      <div class="card">
+        <p id="detail-text"></p>
+        <pre id="detail-cmd" class="cmd" hidden></pre>
+        <div class="row"><button id="detail-action" class="btn"></button></div>
+      </div>
+    </section>
+
+    <section>
+      <h2 data-i18n="optAccess"></h2>
+      <p class="small" data-i18n="optAccessHint"></p>
+      <div id="mode" class="stack">
+        <label class="choice"><input type="radio" name="mode" value="ask"><span><strong data-i18n="modeAsk"></strong><span class="muted small" data-i18n="modeAskHint"></span></span></label>
+        <label class="choice"><input type="radio" name="mode" value="read"><span><strong data-i18n="modeRead"></strong><span class="muted small" data-i18n="modeReadHint"></span></span></label>
+        <label class="choice"><input type="radio" name="mode" value="full"><span><strong data-i18n="modeFull"></strong><span class="muted small" data-i18n="modeFullHint"></span></span></label>
+      </div>
+    </section>
+
+    <section>
+      <h2 data-i18n="optSites"></h2>
+      <p class="small" data-i18n="optSitesHint"></p>
+      <div class="card">
+        <form id="add" class="row">
+          <input id="add-site" type="text" class="grow mono" data-i18n-placeholder="optSitePlaceholder" autocomplete="off" spellcheck="false">
+          <select id="add-level">
+            <option value="full" data-i18n="lvlFullLong"></option>
+            <option value="read" data-i18n="lvlReadLong"></option>
+            <option value="block" data-i18n="lvlBlockLong"></option>
+          </select>
+          <button class="btn primary" data-i18n="optAdd"></button>
+        </form>
+        <p id="add-error" class="small" style="color: var(--destructive)" hidden data-i18n="optSiteInvalid"></p>
+        <div id="rules"></div>
+        <p id="rules-empty" class="small" data-i18n="optNoRules" hidden></p>
+      </div>
+    </section>
+
+    <section>
+      <h2 data-i18n="optWorkspace"></h2>
+      <div id="workspace" class="stack">
+        <label class="choice"><input type="radio" name="workspace" value="group"><span><strong data-i18n="wsGroup"></strong><span class="muted small" data-i18n="wsGroupHint"></span></span></label>
+        <label class="choice"><input type="radio" name="workspace" value="window"><span><strong data-i18n="wsWindow"></strong><span class="muted small" data-i18n="wsWindowHint"></span></span></label>
+      </div>
+      <div class="card">
+        <label class="check"><input id="indicator" type="checkbox"><span data-i18n="optIndicator"></span></label>
+        <label class="check"><input id="notify" type="checkbox"><span data-i18n="optNotify"></span></label>
+        <p class="small" data-i18n="debugNote"></p>
+      </div>
+    </section>
+
+    <section>
+      <h2 data-i18n="optAdvanced"></h2>
+      <p class="small" data-i18n="optAdvancedHint"></p>
+      <div class="card">
+        <label class="check"><input id="manual-enabled" type="checkbox"><span data-i18n="optManualEnable"></span></label>
+        <div id="manual-fields" class="stack" hidden>
+          <div class="row" style="align-items: flex-end">
+            <label class="field" style="width: 110px"><span data-i18n="optPort"></span><input id="manual-port" type="number" min="1024" max="65535"></label>
+            <label class="field grow"><span data-i18n="optToken"></span><input id="manual-token" type="password" class="mono" autocomplete="off" spellcheck="false"></label>
+          </div>
+          <p class="small" data-i18n="optTokenHint"></p>
+          <div class="row">
+            <button id="manual-save" class="btn primary" data-i18n="optSave"></button>
+            <span id="manual-state" class="small muted"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2 data-i18n="optAbout"></h2>
+      <p id="about" class="small"></p>
+      <p class="small"><a href="https://github.com/edgar-kessler/t3-browser-use" target="_blank" rel="noreferrer">github.com/edgar-kessler/t3-browser-use</a></p>
+      <p class="small" data-i18n="aboutUnofficial"></p>
+    </section>
+  </main>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

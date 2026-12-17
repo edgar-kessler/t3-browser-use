@@ -1,0 +1,60 @@
+name: Release
+
+# Push a tag like v0.1.0: builds the program for every platform and attaches it to a release,
+# together with the extension zip for the Chrome Web Store.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --target ${{ matrix.target }}
+        working-directory: server
+      - name: Pack (unix)
+        if: runner.os != 'Windows'
+        run: tar -czf t3-browser-use-${{ matrix.target }}.tar.gz -C server/target/${{ matrix.target }}/release t3-browser-use
+      - name: Pack (windows)
+        if: runner.os == 'Windows'
+        run: Compress-Archive -Path server/target/${{ matrix.target }}/release/t3-browser-use.exe -DestinationPath t3-browser-use-${{ matrix.target }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: t3-browser-use-${{ matrix.target }}.*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: scripts/pack-extension.sh
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/*
+            dist/*.zip

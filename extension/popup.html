@@ -1,0 +1,66 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>T3 Browser Use</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="popup">
+  <header>
+    <img src="icons/48.png" alt="">
+    <h1 class="grow">T3 Browser Use</h1>
+    <span class="chip"><span id="dot" class="dot"></span><span id="state"></span></span>
+  </header>
+
+  <div id="detail" class="stack" hidden>
+    <p id="detail-text"></p>
+    <pre id="detail-cmd" class="cmd" hidden></pre>
+    <div class="row"><button id="detail-action" class="btn" hidden></button></div>
+  </div>
+
+  <div id="paused" class="banner row" hidden>
+    <span class="grow" data-i18n="pausedBanner"></span>
+    <button id="resume-all" class="btn sm" data-i18n="btnResume"></button>
+  </div>
+
+  <section id="asks" hidden>
+    <h2 data-i18n="askTitle"></h2>
+    <div id="ask-list" class="stack"></div>
+  </section>
+
+  <section>
+    <h2 data-i18n="accessTitle"></h2>
+    <div id="mode" class="seg" role="group">
+      <button data-value="ask" data-i18n="modeAsk"></button>
+      <button data-value="read" data-i18n="modeRead"></button>
+      <button data-value="full" data-i18n="modeFull"></button>
+    </div>
+    <p id="mode-hint" class="small"></p>
+  </section>
+
+  <section id="site" hidden>
+    <h2 data-i18n="siteTitle"></h2>
+    <div class="stack" style="gap: 6px">
+      <span id="site-name" class="ellipsis mono"></span>
+      <div id="site-level" class="seg levels" role="group">
+        <button data-value="" data-i18n="lvlDefault"></button>
+        <button data-value="block" data-i18n="lvlBlock"></button>
+        <button data-value="read" data-i18n="lvlRead"></button>
+        <button data-value="full" data-i18n="lvlFull"></button>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2 data-i18n="agentsTitle"></h2>
+    <div id="agents" class="agents" hidden></div>
+    <p id="agents-empty" class="small" data-i18n="agentsEmpty"></p>
+  </section>
+
+  <footer>
+    <button id="pause-all" class="btn sm" data-i18n="pauseAll"></button>
+    <button id="settings" class="btn sm" data-i18n="settings"></button>
+  </footer>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

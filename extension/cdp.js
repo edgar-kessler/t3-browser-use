@@ -1,0 +1,233 @@
+// chrome.debugger (CDP): real mouse and keyboard input, screenshots, console, dialogs and
+// network, per tab. Attached on first use, detached after two idle minutes.
+
+const DETACH_AFTER_MS = 120_000;
+const LOG_LIMIT = 500;
+const REQUEST_LIMIT = 300;
+
+const attached = new Map(); // tabId → timer for detaching
+const logs = new Map(); // tabId → [{level, text, at, ts}]
+const waiters = []; // {tabId, method, resolve, timer}
+export const dialogs = new Map(); // tabId → {type, message, defaultPrompt, url}
+const requests = new Map(); // tabId → Map(requestId → entry), oldest first
+
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function attach(tabId) {
+  if (attached.has(tabId)) return;
+  try {
+    await chrome.debugger.attach({ tabId }, '1.3');
+  } catch (e) {
+    const m = String(e?.message || e);
+    if (!/already attached/i.test(m)) throw e;
+    // After a restart of the service worker we may still be attached.
+    await chrome.debugger.detach({ tabId }).catch(() => {});
+    await chrome.debugger.attach({ tabId }, '1.3');
+  }
+  attached.set(tabId, null);
+  logs.set(tabId, []); // Runtime.enable replays the messages so far
+  const send = (method, params) => chrome.debugger.sendCommand({ tabId }, method, params).catch(() => {});
+  // Agents work in background tabs. Without this Chrome treats the page as hidden: no
+  // animation frames, slow timers, and pages that pause themselves when not looked at.
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await send('Runtime.enable');
+  await send('Log.enable');
+  // See dialogs (alert/confirm/prompt) and requests from now on.
+  await send('Page.enable');
+  await send('Network.enable', { maxTotalBufferSize: 0 });
+}
+
+function touch(tabId) {
+  clearTimeout(attached.get(tabId));
+  attached.set(
+    tabId,
+    setTimeout(() => {
+      attached.delete(tabId);
+      chrome.debugger.detach({ tabId }).catch(() => {});
+    }, DETACH_AFTER_MS),
+  );
+}
+
+export async function cdp(tabId, method, params = {}) {
+  await attach(tabId);
+  touch(tabId);
+  return chrome.debugger.sendCommand({ tabId }, method, params);
+}
+
+/** `true` when the debugger works for this tab (`false`: another debugger, a policy …). */
+export async function tryCdp(tabId) {
+  try {
+    await attach(tabId);
+    touch(tabId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Let go of a tab right away (the user stopped the agent). */
+export function release(tabId) {
+  if (!attached.has(tabId)) return;
+  clearTimeout(attached.get(tabId));
+  attached.delete(tabId);
+  chrome.debugger.detach({ tabId }).catch(() => {});
+}
+
+export function attachedTabs() {
+  return [...attached.keys()];
+}
+
+function dropWaiter(w) {
+  clearTimeout(w.timer);
+  const i = waiters.indexOf(w);
+  if (i >= 0) waiters.splice(i, 1);
+}
+
+/** Wait for a CDP event (`null` after `ms` or after `.cancel()`). */
+export function waitEvent(tabId, method, ms) {
+  let w;
+  const promise = new Promise((resolve) => {
+    w = { tabId, method, resolve };
+    w.timer = setTimeout(() => {
+      dropWaiter(w);
+      resolve(null);
+    }, ms);
+    waiters.push(w);
+  });
+  promise.cancel = () => {
+    dropWaiter(w);
+    w.resolve(null);
+  };
+  return promise;
+}
+
+/**
+ * An action that may open a dialog: while it is open the tab hangs (and the action with it).
+ * When one opens, the answer comes at once, with the dialog in place of the result.
+ */
+export async function guardDialog(tabId, action) {
+  const wait = waitEvent(tabId, 'Page.javascriptDialogOpening', 60_000);
+  const opened = wait.then((d) => d && { dialog: d });
+  const done = action().then((r) => ({ result: r }));
+  try {
+    const first = await Promise.race([done, opened]);
+    if (first?.dialog) {
+      done.catch(() => {}); // continues as soon as the dialog is answered
+      return { dialog: first.dialog };
+    }
+    return first;
+  } finally {
+    wait.cancel();
+  }
+}
+
+export function dialogNote(d) {
+  const kind = d.type === 'beforeunload' ? 'leave-page' : d.type;
+  const def = d.type === 'prompt' && d.defaultPrompt ? ` (default answer ${JSON.stringify(d.defaultPrompt)})` : '';
+  return `A ${kind} dialog is open: ${JSON.stringify(d.message || '')}${def}. Answer it with handle_dialog (accept true/false, text for a prompt).`;
+}
+
+/** URL without the values of its query (tokens, e-mail addresses …) and without the fragment. */
+export function cleanUrl(u) {
+  if (!u) return '';
+  if (u.startsWith('data:')) return u.slice(0, u.indexOf(',') > 0 ? Math.min(u.indexOf(','), 40) : 40) + ',…';
+  try {
+    const url = new URL(u);
+    const keys = [...url.searchParams.keys()];
+    const q = keys.length ? '?' + [...new Set(keys)].map((k) => `${k}=…`).join('&') : '';
+    return `${url.origin}${url.pathname}${q}`;
+  } catch {
+    return u.split(/[?#]/)[0];
+  }
+}
+
+function noteRequest(tabId, id, patch) {
+  let m = requests.get(tabId);
+  if (!m) requests.set(tabId, (m = new Map()));
+  const e = m.get(id) || {};
+  m.set(id, Object.assign(e, patch));
+  if (m.size > REQUEST_LIMIT) m.delete(m.keys().next().value);
+}
+
+function pushLog(tabId, entry) {
+  const list = logs.get(tabId) || [];
+  list.push(entry);
+  if (list.length > LOG_LIMIT) list.splice(0, list.length - LOG_LIMIT);
+  logs.set(tabId, list);
+}
+
+function remoteText(o) {
+  if (!o) return '';
+  if (o.type === 'string') return o.value;
+  if ('value' in o) return JSON.stringify(o.value);
+  if (o.unserializableValue) return o.unserializableValue;
+  return o.description || o.className || o.type;
+}
+
+/** Console messages of a tab (attaches, so that they are recorded from now on). */
+export async function consoleLogs(tabId) {
+  await attach(tabId);
+  touch(tabId);
+  await sleep(50); // let the replayed messages arrive
+  return logs.get(tabId) || [];
+}
+
+/** Requests of a tab since the agent first touched it. */
+export async function networkRequests(tabId) {
+  await attach(tabId);
+  touch(tabId);
+  return [...(requests.get(tabId)?.values() || [])].filter((r) => r.url);
+}
+
+chrome.debugger.onDetach.addListener((src) => {
+  clearTimeout(attached.get(src.tabId));
+  attached.delete(src.tabId);
+});
+
+chrome.debugger.onEvent.addListener((src, method, p) => {
+  const tabId = src.tabId;
+  for (const w of waiters.filter((w) => w.tabId === tabId && w.method === method)) {
+    dropWaiter(w);
+    w.resolve(p);
+  }
+  if (method === 'Page.javascriptDialogOpening') {
+    dialogs.set(tabId, { type: p.type, message: p.message, defaultPrompt: p.defaultPrompt, url: p.url });
+  } else if (method === 'Page.javascriptDialogClosed') {
+    dialogs.delete(tabId);
+  } else if (method === 'Network.requestWillBeSent') {
+    noteRequest(tabId, p.requestId, { method: p.request?.method, url: p.request?.url, type: p.type, start: p.timestamp });
+  } else if (method === 'Network.responseReceived') {
+    noteRequest(tabId, p.requestId, { status: p.response?.status, mime: p.response?.mimeType, type: p.type, cached: !!p.response?.fromDiskCache });
+  } else if (method === 'Network.loadingFinished') {
+    noteRequest(tabId, p.requestId, { size: p.encodedDataLength, end: p.timestamp });
+  } else if (method === 'Network.loadingFailed') {
+    noteRequest(tabId, p.requestId, { failed: p.canceled ? 'canceled' : p.errorText || 'failed', end: p.timestamp });
+  } else if (method === 'Runtime.consoleAPICalled') {
+    const where = p.stackTrace?.callFrames?.[0];
+    pushLog(tabId, {
+      level: p.type === 'warning' ? 'warn' : p.type,
+      text: (p.args || []).map(remoteText).join(' '),
+      at: where ? `${where.url}:${where.lineNumber + 1}` : '',
+      ts: p.timestamp,
+    });
+  } else if (method === 'Runtime.exceptionThrown') {
+    const d = p.exceptionDetails || {};
+    pushLog(tabId, {
+      level: 'error',
+      text: d.exception?.description || d.text || 'Uncaught exception',
+      at: d.url ? `${d.url}:${(d.lineNumber || 0) + 1}` : '',
+      ts: p.timestamp,
+    });
+  } else if (method === 'Log.entryAdded') {
+    const e = p.entry || {};
+    pushLog(tabId, { level: e.level === 'warning' ? 'warn' : e.level, text: e.text, at: e.url || '', ts: e.timestamp });
+  }
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  logs.delete(tabId);
+  dialogs.delete(tabId);
+  requests.delete(tabId);
+  clearTimeout(attached.get(tabId));
+  attached.delete(tabId);
+});

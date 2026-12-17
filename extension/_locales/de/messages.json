@@ -1,0 +1,320 @@
+{
+  "extName": {
+    "message": "T3 Browser Use"
+  },
+  "extDescription": {
+    "message": "Lässt Coding-Agenten wie T3 Code, Claude Code und Codex im Hintergrund in deinem Chrome arbeiten. Du bestimmst, was sie dürfen."
+  },
+  "titleReady": {
+    "message": "bereit"
+  },
+  "titleConnected": {
+    "message": "verbunden"
+  },
+  "titleAsking": {
+    "message": "ein Agent wartet auf deine Entscheidung"
+  },
+  "titlePaused": {
+    "message": "pausiert"
+  },
+  "titleSetup": {
+    "message": "Einrichtung nötig"
+  },
+  "notifyTitle": {
+    "message": "$1 erlauben?"
+  },
+  "notifyReadBody": {
+    "message": "$1 möchte $2 lesen. Klick zum Entscheiden auf das T3-Browser-Use-Symbol in der Symbolleiste."
+  },
+  "notifyActBody": {
+    "message": "$1 möchte auf $2 klicken und tippen. Klick zum Entscheiden auf das T3-Browser-Use-Symbol in der Symbolleiste."
+  },
+  "overlayStop": {
+    "message": "Stopp"
+  },
+  "stConnected": {
+    "message": "Verbunden"
+  },
+  "stWaiting": {
+    "message": "Bereit"
+  },
+  "stConnecting": {
+    "message": "Verbinde…"
+  },
+  "stReplaced": {
+    "message": "Anderer Browser aktiv"
+  },
+  "stSetup": {
+    "message": "Einrichtung nötig"
+  },
+  "stPaused": {
+    "message": "Pausiert"
+  },
+  "dWaiting": {
+    "message": "Verbindet sich von selbst, sobald ein Agent startet."
+  },
+  "dReplaced": {
+    "message": "Gerade ist ein anderes Browser-Profil mit T3 Browser Use verbunden. Agenten arbeiten dort, bis du wechselst."
+  },
+  "dNoHost": {
+    "message": "Das Hilfsprogramm ist auf diesem Computer noch nicht installiert. Führe das im Terminal aus und komm dann zurück:"
+  },
+  "dForbidden": {
+    "message": "Das Hilfsprogramm kennt diese Kopie der Erweiterung nicht. Führe das im Terminal aus:"
+  },
+  "dBadToken": {
+    "message": "Der Agent auf diesem Computer nutzt ein anderes Pairing-Token. Führe `t3-browser-use doctor` im Terminal aus."
+  },
+  "askTitle": {
+    "message": "Wartet auf dich"
+  },
+  "askRead": {
+    "message": "$1 möchte $2 lesen"
+  },
+  "askAct": {
+    "message": "$1 möchte auf $2 klicken und tippen"
+  },
+  "btnBlock": {
+    "message": "Blockieren"
+  },
+  "btnRead": {
+    "message": "Nur lesen"
+  },
+  "btnFull": {
+    "message": "Erlauben"
+  },
+  "accessTitle": {
+    "message": "Websites ohne Regel"
+  },
+  "modeAsk": {
+    "message": "Nachfragen"
+  },
+  "modeRead": {
+    "message": "Nur lesen"
+  },
+  "modeFull": {
+    "message": "Alles erlauben"
+  },
+  "modeAskHint": {
+    "message": "Agenten fragen, bevor sie eine Website zum ersten Mal nutzen."
+  },
+  "modeReadHint": {
+    "message": "Agenten dürfen jede Website lesen. Vor dem Klicken oder Tippen fragen sie."
+  },
+  "modeFullHint": {
+    "message": "Agenten dürfen auf jeder Website lesen, klicken und tippen, mit deinen Anmeldungen. Blockierte Websites bleiben blockiert."
+  },
+  "siteTitle": {
+    "message": "Diese Website"
+  },
+  "lvlDefault": {
+    "message": "Standard"
+  },
+  "lvlBlock": {
+    "message": "Sperren"
+  },
+  "lvlRead": {
+    "message": "Lesen"
+  },
+  "lvlFull": {
+    "message": "Alles"
+  },
+  "lvlBlockLong": {
+    "message": "Gesperrt"
+  },
+  "lvlReadLong": {
+    "message": "Nur lesen"
+  },
+  "lvlFullLong": {
+    "message": "Voller Zugriff"
+  },
+  "agentsTitle": {
+    "message": "Agenten"
+  },
+  "agentsEmpty": {
+    "message": "Noch hat kein Agent den Browser benutzt."
+  },
+  "agentNoTabs": {
+    "message": "keine Tabs"
+  },
+  "agentTab1": {
+    "message": "1 Tab"
+  },
+  "agentTabsN": {
+    "message": "$1 Tabs"
+  },
+  "agentPaused": {
+    "message": "pausiert"
+  },
+  "btnPause": {
+    "message": "Pausieren"
+  },
+  "btnResume": {
+    "message": "Fortsetzen"
+  },
+  "btnShow": {
+    "message": "Zeigen"
+  },
+  "pauseAll": {
+    "message": "Alle Agenten pausieren"
+  },
+  "pausedBanner": {
+    "message": "Alle Agenten sind pausiert."
+  },
+  "settings": {
+    "message": "Einstellungen"
+  },
+  "optTagline": {
+    "message": "Deine Agenten arbeiten in diesem Browser, im Hintergrund."
+  },
+  "optConnection": {
+    "message": "Verbindung"
+  },
+  "optReconnect": {
+    "message": "Erneut prüfen"
+  },
+  "optUseThis": {
+    "message": "Diesen Browser nutzen"
+  },
+  "optAccess": {
+    "message": "Was Agenten dürfen"
+  },
+  "optAccessHint": {
+    "message": "Gilt für jede Website, die unten keine eigene Regel hat."
+  },
+  "optSites": {
+    "message": "Websites"
+  },
+  "optSitesHint": {
+    "message": "Eine Regel gilt auch für Subdomains: github.com schließt gist.github.com ein."
+  },
+  "optSitePlaceholder": {
+    "message": "example.com"
+  },
+  "optAdd": {
+    "message": "Hinzufügen"
+  },
+  "optRemove": {
+    "message": "Entfernen"
+  },
+  "optSiteInvalid": {
+    "message": "Das ist keine Website-Adresse."
+  },
+  "optNoRules": {
+    "message": "Noch keine Regeln."
+  },
+  "optWorkspace": {
+    "message": "Wo Agenten arbeiten"
+  },
+  "wsGroup": {
+    "message": "In einer Tab-Gruppe in meinem Fenster"
+  },
+  "wsGroupHint": {
+    "message": "Eingeklappt und nach dem Chat benannt. Nichts kommt in den Vordergrund."
+  },
+  "wsWindow": {
+    "message": "In einem eigenen Fenster"
+  },
+  "wsWindowHint": {
+    "message": "Ein separates Fenster, das sich öffnet, ohne den Fokus zu nehmen."
+  },
+  "optIndicator": {
+    "message": "Auf der Seite anzeigen, wenn dort ein Agent arbeitet"
+  },
+  "optNotify": {
+    "message": "Benachrichtigen, wenn ein Agent auf meine Entscheidung wartet"
+  },
+  "debugNote": {
+    "message": "Während ein Agent arbeitet, zeigt Chrome eine Leiste mit dem Hinweis, dass T3 Browser Use diesen Browser debuggt. Das ist Chromes eigener Hinweis für die Art, wie Klicks und Eingaben eine Seite erreichen. Zwei Minuten nach der letzten Aktion des Agenten verschwindet sie."
+  },
+  "optAdvanced": {
+    "message": "Manuelles Koppeln"
+  },
+  "optAdvancedHint": {
+    "message": "Nur nötig, wenn der Agent auf einem anderen Computer läuft und diesen über einen weitergeleiteten Port erreicht. Sonst ausgeschaltet lassen."
+  },
+  "optManualEnable": {
+    "message": "Mit Pairing-Token verbinden"
+  },
+  "optPort": {
+    "message": "Port"
+  },
+  "optToken": {
+    "message": "Pairing-Token"
+  },
+  "optTokenHint": {
+    "message": "Führe `t3-browser-use token` auf dem Computer aus, auf dem der Agent läuft, und füge das Ergebnis hier ein."
+  },
+  "optSave": {
+    "message": "Speichern"
+  },
+  "optSaved": {
+    "message": "Gespeichert."
+  },
+  "optTokenInvalid": {
+    "message": "Das sieht nicht nach einem Token aus (nur Ziffern und a–f)."
+  },
+  "mNoToken": {
+    "message": "Noch kein Token."
+  },
+  "mOffline": {
+    "message": "Wartet auf den Agenten auf Port $1."
+  },
+  "mConnected": {
+    "message": "Verbunden."
+  },
+  "mBadToken": {
+    "message": "Das Token wurde abgelehnt."
+  },
+  "mReplaced": {
+    "message": "Eine andere Verbindung ist aktiv."
+  },
+  "optAbout": {
+    "message": "Über"
+  },
+  "aboutVersion": {
+    "message": "Version $1"
+  },
+  "aboutUnofficial": {
+    "message": "Ein unabhängiges Open-Source-Projekt. Nicht verbunden mit T3 Code oder dessen Machern."
+  },
+  "actClick": {
+    "message": "Klickt"
+  },
+  "actType": {
+    "message": "Tippt"
+  },
+  "actKey": {
+    "message": "Drückt eine Taste"
+  },
+  "actSelect": {
+    "message": "Wählt eine Option"
+  },
+  "actHover": {
+    "message": "Zeigt"
+  },
+  "actDrag": {
+    "message": "Zieht"
+  },
+  "actUpload": {
+    "message": "Fügt Dateien hinzu"
+  },
+  "actScript": {
+    "message": "Führt ein Skript aus"
+  },
+  "actScroll": {
+    "message": "Scrollt"
+  },
+  "actRead": {
+    "message": "Liest"
+  },
+  "actLook": {
+    "message": "Schaut"
+  },
+  "actWait": {
+    "message": "Wartet"
+  },
+  "actLoad": {
+    "message": "Lädt"
+  }
+}

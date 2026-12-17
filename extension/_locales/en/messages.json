@@ -1,0 +1,320 @@
+{
+  "extName": {
+    "message": "T3 Browser Use"
+  },
+  "extDescription": {
+    "message": "Lets coding agents like T3 Code, Claude Code and Codex work in your Chrome in the background. You decide what they may do."
+  },
+  "titleReady": {
+    "message": "ready"
+  },
+  "titleConnected": {
+    "message": "connected"
+  },
+  "titleAsking": {
+    "message": "an agent is waiting for your decision"
+  },
+  "titlePaused": {
+    "message": "paused"
+  },
+  "titleSetup": {
+    "message": "setup needed"
+  },
+  "notifyTitle": {
+    "message": "Allow $1?"
+  },
+  "notifyReadBody": {
+    "message": "$1 wants to read $2. Click the T3 Browser Use icon in the toolbar to decide."
+  },
+  "notifyActBody": {
+    "message": "$1 wants to click and type on $2. Click the T3 Browser Use icon in the toolbar to decide."
+  },
+  "overlayStop": {
+    "message": "Stop"
+  },
+  "stConnected": {
+    "message": "Connected"
+  },
+  "stWaiting": {
+    "message": "Ready"
+  },
+  "stConnecting": {
+    "message": "Connecting…"
+  },
+  "stReplaced": {
+    "message": "Other browser in use"
+  },
+  "stSetup": {
+    "message": "Setup needed"
+  },
+  "stPaused": {
+    "message": "Paused"
+  },
+  "dWaiting": {
+    "message": "Connects by itself as soon as an agent starts."
+  },
+  "dReplaced": {
+    "message": "Another browser profile with T3 Browser Use is connected right now. Agents work there until you switch."
+  },
+  "dNoHost": {
+    "message": "The helper program is not installed on this computer yet. Run this in a terminal, then come back:"
+  },
+  "dForbidden": {
+    "message": "The helper program does not know this copy of the extension. Run this in a terminal:"
+  },
+  "dBadToken": {
+    "message": "The agent on this computer uses a different pairing token. Run `t3-browser-use doctor` in a terminal."
+  },
+  "askTitle": {
+    "message": "Waiting for you"
+  },
+  "askRead": {
+    "message": "$1 wants to read $2"
+  },
+  "askAct": {
+    "message": "$1 wants to click and type on $2"
+  },
+  "btnBlock": {
+    "message": "Block"
+  },
+  "btnRead": {
+    "message": "Read only"
+  },
+  "btnFull": {
+    "message": "Allow"
+  },
+  "accessTitle": {
+    "message": "Websites without a rule"
+  },
+  "modeAsk": {
+    "message": "Ask me"
+  },
+  "modeRead": {
+    "message": "Read only"
+  },
+  "modeFull": {
+    "message": "Allow everything"
+  },
+  "modeAskHint": {
+    "message": "Agents ask before they use a website for the first time."
+  },
+  "modeReadHint": {
+    "message": "Agents can read every website. They ask before they click or type."
+  },
+  "modeFullHint": {
+    "message": "Agents can read, click and type on every website, with your logins. Blocked websites stay blocked."
+  },
+  "siteTitle": {
+    "message": "This website"
+  },
+  "lvlDefault": {
+    "message": "Default"
+  },
+  "lvlBlock": {
+    "message": "Block"
+  },
+  "lvlRead": {
+    "message": "Read"
+  },
+  "lvlFull": {
+    "message": "Full"
+  },
+  "lvlBlockLong": {
+    "message": "Blocked"
+  },
+  "lvlReadLong": {
+    "message": "Read only"
+  },
+  "lvlFullLong": {
+    "message": "Full access"
+  },
+  "agentsTitle": {
+    "message": "Agents"
+  },
+  "agentsEmpty": {
+    "message": "No agent has used the browser yet."
+  },
+  "agentNoTabs": {
+    "message": "no tabs"
+  },
+  "agentTab1": {
+    "message": "1 tab"
+  },
+  "agentTabsN": {
+    "message": "$1 tabs"
+  },
+  "agentPaused": {
+    "message": "paused"
+  },
+  "btnPause": {
+    "message": "Pause"
+  },
+  "btnResume": {
+    "message": "Resume"
+  },
+  "btnShow": {
+    "message": "Show"
+  },
+  "pauseAll": {
+    "message": "Pause all agents"
+  },
+  "pausedBanner": {
+    "message": "All agents are paused."
+  },
+  "settings": {
+    "message": "Settings"
+  },
+  "optTagline": {
+    "message": "Your agents work in this browser, in the background."
+  },
+  "optConnection": {
+    "message": "Connection"
+  },
+  "optReconnect": {
+    "message": "Check again"
+  },
+  "optUseThis": {
+    "message": "Use this browser"
+  },
+  "optAccess": {
+    "message": "What agents may do"
+  },
+  "optAccessHint": {
+    "message": "Applies to every website that has no rule of its own below."
+  },
+  "optSites": {
+    "message": "Websites"
+  },
+  "optSitesHint": {
+    "message": "A rule also covers subdomains: github.com includes gist.github.com."
+  },
+  "optSitePlaceholder": {
+    "message": "example.com"
+  },
+  "optAdd": {
+    "message": "Add"
+  },
+  "optRemove": {
+    "message": "Remove"
+  },
+  "optSiteInvalid": {
+    "message": "That is not a website address."
+  },
+  "optNoRules": {
+    "message": "No rules yet."
+  },
+  "optWorkspace": {
+    "message": "Where agents work"
+  },
+  "wsGroup": {
+    "message": "In a tab group in my window"
+  },
+  "wsGroupHint": {
+    "message": "Collapsed and named after the chat. Nothing comes to the front."
+  },
+  "wsWindow": {
+    "message": "In a window of their own"
+  },
+  "wsWindowHint": {
+    "message": "A separate window that opens without taking the focus."
+  },
+  "optIndicator": {
+    "message": "Show on the page when an agent is working there"
+  },
+  "optNotify": {
+    "message": "Notify me when an agent waits for my decision"
+  },
+  "debugNote": {
+    "message": "While an agent works, Chrome shows a bar saying that T3 Browser Use started debugging this browser. That is Chrome's own notice for the way clicks and typing reach a page. It goes away two minutes after the agent's last action."
+  },
+  "optAdvanced": {
+    "message": "Manual pairing"
+  },
+  "optAdvancedHint": {
+    "message": "Only needed when the agent runs on another computer and reaches this one through a forwarded port. Otherwise leave it off."
+  },
+  "optManualEnable": {
+    "message": "Connect with a pairing token"
+  },
+  "optPort": {
+    "message": "Port"
+  },
+  "optToken": {
+    "message": "Pairing token"
+  },
+  "optTokenHint": {
+    "message": "Run `t3-browser-use token` on the computer where the agent runs and paste the result here."
+  },
+  "optSave": {
+    "message": "Save"
+  },
+  "optSaved": {
+    "message": "Saved."
+  },
+  "optTokenInvalid": {
+    "message": "That does not look like a token (digits and a–f only)."
+  },
+  "mNoToken": {
+    "message": "No token yet."
+  },
+  "mOffline": {
+    "message": "Waiting for the agent on port $1."
+  },
+  "mConnected": {
+    "message": "Connected."
+  },
+  "mBadToken": {
+    "message": "The token was rejected."
+  },
+  "mReplaced": {
+    "message": "Another connection is in use."
+  },
+  "optAbout": {
+    "message": "About"
+  },
+  "aboutVersion": {
+    "message": "Version $1"
+  },
+  "aboutUnofficial": {
+    "message": "An independent open source project. Not affiliated with T3 Code or its makers."
+  },
+  "actClick": {
+    "message": "Clicking"
+  },
+  "actType": {
+    "message": "Typing"
+  },
+  "actKey": {
+    "message": "Pressing a key"
+  },
+  "actSelect": {
+    "message": "Choosing an option"
+  },
+  "actHover": {
+    "message": "Pointing"
+  },
+  "actDrag": {
+    "message": "Dragging"
+  },
+  "actUpload": {
+    "message": "Adding files"
+  },
+  "actScript": {
+    "message": "Running a script"
+  },
+  "actScroll": {
+    "message": "Scrolling"
+  },
+  "actRead": {
+    "message": "Reading"
+  },
+  "actLook": {
+    "message": "Looking"
+  },
+  "actWait": {
+    "message": "Waiting"
+  },
+  "actLoad": {
+    "message": "Loading"
+  }
+}
